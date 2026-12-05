@@ -2,6 +2,22 @@
 
 Every release's changes, and a **Migration notes** section for each ([docs/releasing.md](docs/releasing.md)).
 
+## Unreleased
+
+### New
+
+- **The packed CLI installs on Windows.** `flow cli pack` writes `install.ps1` beside `install.sh`, and Flow's
+  hosting serves it at `<agent's address>/cli.ps1`: `powershell -c "irm <address>/cli.ps1 | iex"` in CMD or
+  PowerShell installs the CLI into `%USERPROFILE%\.<name>` (`<NAME>_HOME`), checked against its checksum, and adds
+  that folder to the user's PATH. On Windows, `<name> update` runs it. `flow cli publish` uploads it when the
+  hosting takes it and prints the Windows line beside the curl one; the install page shows it too. A CLI packed
+  before this has no `install.ps1` until it is published again, and `/cli.ps1` stays the agent's own route.
+  Self-hosted (`--base-url`): serve `install.ps1` at `<base-url>/cli.ps1`.
+
+### Migration notes
+
+None. A CLI file that sets `update.command` keeps it on Windows too.
+
 ## 0.21.1 (26 Nov 2026)
 
 ### New

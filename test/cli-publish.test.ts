@@ -29,9 +29,9 @@ interface Call {
 /**
  * The cloud, which also serves the agent's address. `firstDeploy`: no address until a deploy is
  * live. `cli`: what the CLI routes answer (default: as the host does). `stagingServer`: staging
- * serves a release packed for it (else nothing).
+ * serves a release packed for it (else nothing). `windows`: the host takes install.ps1 too (serves /cli.ps1).
  */
-async function cloud(options: { firstDeploy?: boolean; cli?: "off" | "version_exists"; stagingServer?: string } = {}) {
+async function cloud(options: { firstDeploy?: boolean; cli?: "off" | "version_exists"; stagingServer?: string; windows?: boolean } = {}) {
   const calls: Call[] = [];
   let live = false;
   const server = createServer(async (req, res) => {
@@ -56,12 +56,12 @@ async function cloud(options: { firstDeploy?: boolean; cli?: "off" | "version_ex
     if (route === "POST /v1/hosting/cli/releases") {
       if (options.cli === "version_exists") return send(409, { error: { code: "version_exists", message: `${made.version} exists with another sha256` } });
       const { name, display_name, version, sha256, size } = made;
-      return send(201, { release: release({ name, display_name, version, sha256, size }), uploads: { tgz: `${url}/upload/tgz`, installer: `${url}/upload/installer` } });
+      return send(201, { release: release({ name, display_name, version, sha256, size }), uploads: { tgz: `${url}/upload/tgz`, installer: `${url}/upload/installer`, ...(options.windows ? { windows_installer: `${url}/upload/windows` } : {}) } });
     }
     if (req.method === "PUT" && path.startsWith("/upload/")) return send(200, {});
     if (req.method === "POST" && /^\/v1\/hosting\/cli\/releases\/[^/]+\/publish$/.test(path)) {
       const { name, display_name, version, sha256, size } = made;
-      return send(200, { release: release({ name, display_name, version, sha256, size }, "published"), current: { name, display_name, version, sha256, size, tgz: `${name}-${version}.tgz`, installer: `install-${version}.sh`, published_at: "2026-10-28T12:01:00Z", published_by: "ci:key_1", rolled_back_from: null } });
+      return send(200, { release: release({ name, display_name, version, sha256, size }, "published"), current: { name, display_name, version, sha256, size, tgz: `${name}-${version}.tgz`, installer: `install-${version}.sh`, ...(options.windows ? { windows_installer: `install-${version}.ps1` } : {}), published_at: "2026-10-28T12:01:00Z", published_by: "ci:key_1", rolled_back_from: null } });
     }
     if (route === "POST /v1/hosting/cli/rollback") return send(200, { current: { name: "acme", display_name: "Acme's Coffee", version: "0.1.0-production.aaa1111", sha256: "ab", size: 1024, tgz: "", installer: "", published_at: "2026-10-27T09:00:00Z", published_by: "user:usr_1", rolled_back_from: "0.1.0-production.bbb2222" } });
     if (route === "GET /v1/hosting/cli/releases") {
@@ -120,6 +120,20 @@ test("flow cli publish packs the CLI for the environment's address, PUTs the pac
   assert.equal(answer.install, `curl -fsSL ${fake.url} | sh`);
   assert.equal(answer.current.rolled_back_from, null);
   assert.match(printed, new RegExp(`Published acme ${version.replaceAll(".", "\\.")} to staging \\(\\d+ KB\\)\\. curl -fsSL ${fake.url} \\| sh`));
+});
+
+test("a host that serves /cli.ps1 gets install.ps1 too, and publish gives the Windows line; a host that does not is sent only install.sh", async () => {
+  const fake = await cloud({ windows: true });
+  const { code, stdout, printed } = await flow("cli", ["publish", "--env", "staging", "--dir", cliAgentFolder(scratch), "--json"], fake.env);
+  assert.equal(code, 0, printed);
+  const answer = JSON.parse(stdout);
+  const windows = fake.calls.find((c) => c.path === "/upload/windows")!;
+  assert.equal(windows.type, "text/plain; charset=utf-8");
+  assert.match(windows.bytes.toString(), new RegExp(`^  \\$Sha256 = '${answer.current.sha256}'$`, "m"));
+  const line = `powershell -NoProfile -ExecutionPolicy Bypass -Command "irm ${fake.url}/cli.ps1 | iex"`;
+  assert.equal(answer.windows_install, line);
+  assert.ok(printed.includes(`on Windows: ${line}`));
+  // The first test's host (no windows_installer) got exactly PUBLISH: no install.ps1, no Windows line.
 });
 
 test("publish says what to do when the version exists with other contents, or when this Flow's hosting serves no CLIs", async () => {

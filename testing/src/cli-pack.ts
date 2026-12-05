@@ -2,8 +2,8 @@
 // bundles it with every dependency (an optional peer, loaded only here), the given server written
 // in place of the CLI file's default, and the files it ships (defineCli({ files })) beside the
 // bundle. The bundle must print its help from a fresh folder, started through a link as npm links
-// it, before `npm pack` makes <out>/<name>.tgz. Beside it: install.sh (testing/src/install.sh
-// filled in for this build) and release.json.
+// it, before `npm pack` makes <out>/<name>.tgz. Beside it: install.sh and install.ps1 (for Windows;
+// testing/src/install.sh and install.ps1 filled in for this build) and release.json.
 
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -36,9 +36,9 @@ export interface PackOptions {
   server: string;
   /** Named in the version: staging, production, or custom for a server given by address. */
   label: string;
-  /** Where the release is served: update.latest is <base>/cli/version, update.command `curl -fsSL <base> | sh`. */
+  /** Where the release is served: update.latest is <base>/cli/version, update.command `curl -fsSL <base> | sh` (on Windows, install.ps1 from <base>/cli.ps1). */
   base: string;
-  /** Written into install.sh (self-hosted); without it the placeholder stays for Flow's hosting to fill. */
+  /** Written into install.sh and install.ps1 (self-hosted); without it the placeholder stays for Flow's hosting to fill. */
   baseUrl?: string;
   out: string;
   say: (line: string) => void;
@@ -87,7 +87,7 @@ export async function packCli(options: PackOptions): Promise<PackedCli> {
       // Bundled CommonJS dependencies still call require().
       banner: { js: "import { createRequire as __flowCreateRequire } from 'node:module'; const require = __flowCreateRequire(import.meta.url);" },
       // defineCli reads it: the version and how to update (commands.ts).
-      define: { __FLOW_CLI_RELEASE__: JSON.stringify({ version, update: { command: `curl -fsSL ${options.base} | sh`, latest: `${options.base}/cli/version` } }) },
+      define: { __FLOW_CLI_RELEASE__: JSON.stringify({ version, update: { command: `curl -fsSL ${options.base} | sh`, windows: windowsInstallCommand(options.base), latest: `${options.base}/cli/version` } }) },
     }).catch(() => {
       throw new PackError("esbuild could not bundle src/cli.ts (above).", 1);
     });
@@ -116,6 +116,7 @@ export async function packCli(options: PackOptions): Promise<PackedCli> {
     const bytes = readFileSync(tgz);
     const release: PackedCli = { name: cli.name, display_name: display, version, sha256: createHash("sha256").update(bytes).digest("hex"), size: statSync(tgz).size, server };
     writeFileSync(join(out, "install.sh"), installer(release, options.baseUrl), { mode: 0o755 });
+    writeFileSync(join(out, "install.ps1"), installer(release, options.baseUrl, "windows"));
     writeFileSync(join(out, "release.json"), `${JSON.stringify(release, null, 2)}\n`);
     say(`Packed ${cli.name} ${version} (${(release.size / 1024).toFixed(0)} KB), server ${server}: ${tgz}`);
     return release;
@@ -134,20 +135,29 @@ export async function fixedServer(dir: string, environment: "staging" | "product
   return url;
 }
 
-/** The installer for this release; the base URL stays a placeholder unless the release is self-hosted. */
-export function installer(release: PackedCli, baseUrl?: string): string {
+/**
+ * The installer for this release: install.sh, or install.ps1 for Windows. The base URL stays a
+ * placeholder unless the release is self-hosted.
+ */
+export function installer(release: PackedCli, baseUrl?: string, kind: "sh" | "windows" = "sh"): string {
+  const display = release.display_name.replace(/[\x00-\x1f\x7f]/g, "");
   const values: Record<string, string> = {
     __FLOW_CLI_NAME__: release.name,
     __FLOW_CLI_ENV__: envName(release.name),
-    // In single quotes: a quote is closed, escaped and reopened.
-    __FLOW_CLI_DISPLAY_NAME__: release.display_name.replace(/[\x00-\x1f\x7f]/g, "").replaceAll("'", "'\\''"),
+    // In single quotes. sh: a quote is closed, escaped and reopened; PowerShell: a quote is doubled.
+    __FLOW_CLI_DISPLAY_NAME__: kind === "sh" ? display.replaceAll("'", "'\\''") : display.replace(/['\u2018\u2019\u201a\u201b]/g, "''"),
     __FLOW_CLI_VERSION__: release.version,
     __FLOW_CLI_SHA256__: release.sha256,
     ...(baseUrl ? { __FLOW_CLI_BASE_URL__: baseUrl.replace(/\/+$/, "") } : {}),
   };
-  const template = readFileSync(new URL("./install.sh", import.meta.url), "utf8");
+  const template = readFileSync(new URL(kind === "sh" ? "./install.sh" : "./install.ps1", import.meta.url), "utf8");
   // One pass, so a display name is never read as a placeholder. <NAME>_HOME is __FLOW_CLI_ENV___HOME.
   return template.replace(new RegExp(Object.keys(values).join("|"), "g"), (key) => values[key]!);
+}
+
+/** The line that installs (and updates) a release on Windows, in CMD or PowerShell: install.ps1 served at <base>/cli.ps1. */
+export function windowsInstallCommand(base: string): string {
+  return `powershell -NoProfile -ExecutionPolicy Bypass -Command "irm ${base.replace(/\/+$/, "")}/cli.ps1 | iex"`;
 }
 
 /** "my-cli" → "MY_CLI", as its <NAME>_HOME, <NAME>_CLI_URL and <NAME>_SERVER are named. */
