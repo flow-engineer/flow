@@ -466,8 +466,11 @@ run again. `--channel telegram|whatsapp|imessage` picks the channel; a channel f
 open yet exits 3 with its `next`. When only observe's part of setup fails (traces and the test cloud),
 `link` still prints the link and exits 0, with one warning saying what is missing and the server's
 fix (`warnings` in `--json`): pass it on to the owner. `login`, `setup` and `link` also run on their own.
-When the owner names a team's observe workspace, pass `--workspace <name|acc_id>` to `setup` or `link`
-once: its `acc_` id is kept in `.env` (`FLOW_FRAMEWORK_WORKSPACE`) for later runs, and `status` shows it.
+The agent is a project in the owner's Flow organization (billing, team and WhatsApp business accounts
+are the organization's; channels, keys and conversations are the project's). When the owner names a
+team's organization, pass `--org <name|acc_id>` to `setup` or `link` once (`--workspace` is its older
+name and still works): its `acc_` id is kept in `.env` (`FLOW_FRAMEWORK_WORKSPACE`) for later runs, and
+`status` shows it.
 
 In `src/main.ts`, put `fm.telegram()` from `@flow-engineer/flow/flow-messaging` in the agent's
 channels and call `fm.start(agent, { cursorFile: ".flow/flow-messaging-cursor" })`: with no webhook
@@ -479,16 +482,20 @@ starter does this when `.env` has `FLOW_MESSAGING_KEY`. Each error is
 name the package (`npx @flow-engineer/flow ...`): `npx flow` on its own fetches another npm package.
 CI never logs in: `setup --ci` says how to give it the cloud key.
 
-The free trial takes 25 people per channel in all; past that, new people are held: their messages
-are kept, not delivered, until a place frees. More is a paid Flow Messaging plan, which only the
-workspace owner buys, self-serve, at https://flow.engineer/dashboard/plans: **Shared** (more people
-on Flow's shared lines, with live keys), **Dedicated** (the owner's own iMessage number, with SMS/RCS
-fallback; Flow reviews it first, usually within a day) and the **Outbound** add-on (the agent
-messages people first). Once a channel's trial has 80% of its people, `setup`, `link` and `status`
-print a `Next:` line naming the plans and the link (`plans` in `--json`). Show the owner that line,
+Each project starts on Flow's free shared iMessage line, WhatsApp number and Telegram bot, which
+take 25 people per channel in all; past that, new people are held: their messages are kept, not
+delivered, until a place frees. More people means the project's own line on that channel, set up
+self-serve on the project's iMessage, WhatsApp or Telegram page in the Flow dashboard
+(https://flow.engineer/dashboard/plans opens it), and paid by the organization's owner: **dedicated
+iMessage lines**, $100/month each (a pool with one name and photo, SMS/RCS fallback; Flow reviews
+them first, usually within a day), with **Outbound**, +$40/month, for the agent to message people
+first; **a WhatsApp number of your own**, $15/month, from the organization's WhatsApp Business
+Account; or **a Telegram bot of your own**. A line for different work is a new project, not another
+line. Once a channel's free shared line has 80% of its people, `setup`, `link` and `status` print a
+`Next:` line naming those lines, their prices and the link (`plans` in `--json`). Show the owner that line,
 a trial-limit error's `next`, and the `hint` of a paused plan's refusal (`channel_code` `plan_ended`:
 the adapter logs it and the stream's `stopped` carries it), with the link: retrying, or running
-`setup` again, does not make room. Prices and limits: `docs/agents.md`, "Paid plans".
+`setup` again, does not make room. Prices and limits: `docs/agents.md`, "Your own lines".
 
 ## Deploy it
 
@@ -551,7 +558,7 @@ Flow Insights reads what the people did, not single replies: in the hosted agent
 production conversations (quiet 24 h, on a live key; test keys, `flow chat`, the playground and
 `flow test` are never graded) it finds where they gave up, asked again or got annoyed, by topic.
 It reads with the agent's live Flow key, `FLOW_LIVE_KEY` (else a `flow_live_` `FLOW_KEY`); with only
-the test key `flow setup` writes it says so: ask the workspace's owner to run
+the test key `flow setup` writes it says so: ask the organization's owner to run
 `npx @flow-engineer/flow setup --live` rather than changing anything. Text then reads de-identified
 (the `Text:` line, `text_mode` in `--json`). To work a finding through:
 

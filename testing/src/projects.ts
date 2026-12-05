@@ -1,5 +1,5 @@
 // `flow projects list | delete`: the projects of the account signed in with `flow login`, in every
-// workspace it is in, and deleting one. The calls to flow.engineer are in testing/src/flow-login.ts.
+// organization it is in (observe's workspaces; dashboard v4 calls them organizations), and deleting one. The calls to flow.engineer are in testing/src/flow-login.ts.
 // delete takes a name (exact, case-sensitive) or an id; a name two projects share is refused with
 // both ids. It asks for the project's name to be typed in a terminal; with no terminal it needs
 // --yes. --json: one JSON object on stdout ({"projects": [...]}, {"project": {...}}, or
@@ -10,19 +10,20 @@
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { RUN } from "../../src/names.ts";
-import { asStop, errorReport, EXIT, signedIn, Stop, usageExit, writeAll } from "./account.ts";
+import { asStop, errorReport, EXIT, orgOption, signedIn, Stop, usageExit, writeAll } from "./account.ts";
 import { deleteProject, listProjects, LoginRefused, type Project } from "./flow-login.ts";
 
-export const PROJECTS_LINE = `  flow projects list [--workspace <acc_id>] [--json]
-                            Your projects on flow.engineer: name, workspace, id, when made, and
+export const PROJECTS_LINE = `  flow projects list [--org <acc_id>] [--json]
+                            Your projects on flow.engineer: name, organization, id, when made, and
                             whether you can delete it (the organization's owner can)
-  flow projects delete <name|id> [--workspace <acc_id>] [--yes] [--json]
+  flow projects delete <name|id> [--org <acc_id>] [--yes] [--json]
                             Delete a project: its keys stop working at once, and the Flow team can
                             bring it back for 30 days. Asks you to type its name; --yes does not ask`;
 
 const USAGE = `Usage:\n${PROJECTS_LINE}
 
-Sign in first with ${RUN} login. --workspace keeps to that workspace (its acc_ id). A name is
+Sign in first with ${RUN} login. --org keeps to that organization (its acc_ id; --workspace, its
+older name, still works). A name is
 matched exactly; when two projects share it, pass the id (flow projects list shows it). Without a
 terminal, delete asks nothing and needs --yes.
 
@@ -34,7 +35,7 @@ const LOGIN_NEXT = `${RUN} login`;
 
 /** Runs `flow projects`; resolves to the exit status. */
 export async function projectsCli(args: string[]): Promise<number> {
-  let values: { json?: boolean; help?: boolean; yes?: boolean; workspace?: string };
+  let values: { json?: boolean; help?: boolean; yes?: boolean; org?: string; workspace?: string };
   let positionals: string[];
   try {
     ({ values, positionals } = parseArgs({
@@ -45,6 +46,7 @@ export async function projectsCli(args: string[]): Promise<number> {
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
         yes: { type: "boolean", default: false },
+        org: { type: "string" },
         workspace: { type: "string" },
       },
     }));
@@ -58,8 +60,9 @@ export async function projectsCli(args: string[]): Promise<number> {
   if (sub === "list" && target !== undefined) return usage("list takes no name");
   if (sub === "delete" && (target === undefined || extra.length)) return usage("delete takes one name or id");
   if (sub === "list" && values.yes) return usage("--yes goes with delete");
-  const workspace = values.workspace?.trim();
-  if (workspace !== undefined && (!workspace || workspace.length > 100 || /[\u0000-\u001f\u007f]/.test(workspace))) return usage("--workspace takes a workspace's acc_ id");
+  const org = orgOption(values);
+  if (org.problem) return usage(org.problem);
+  const workspace = org.value;
 
   const json = values.json === true;
   const out = (report: unknown) => writeAll(1, `${JSON.stringify(report)}\n`);
@@ -145,7 +148,7 @@ export async function confirmByName(project: Project, input: NodeJS.ReadableStre
 
 /** The list as aligned columns, a header first. */
 function table(projects: Project[]): string[] {
-  const rows = [["NAME", "WORKSPACE", "ID", "CREATED", "CAN DELETE"], ...projects.map((p) => [p.name, p.workspace.name, p.id, p.created_at.slice(0, 10), p.owner ? "yes" : "no (owner only)"])];
+  const rows = [["NAME", "ORGANIZATION", "ID", "CREATED", "CAN DELETE"], ...projects.map((p) => [p.name, p.workspace.name, p.id, p.created_at.slice(0, 10), p.owner ? "yes" : "no (owner only)"])];
   const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => r[i]!.length)));
   return rows.map((r) => r.map((cell, i) => (i === r.length - 1 ? cell : cell.padEnd(widths[i]!))).join("  "));
 }

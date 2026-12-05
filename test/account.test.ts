@@ -1098,16 +1098,20 @@ test("a trial answer with held counts people (Flow Messaging since Oct 2026): se
   for (const said of [set, link, status]) assert.ok(said.out.split("\n").includes(PLANS_FULL), said.out);
 });
 
-const PLANS_FULL = "Next: the free trial is full on Telegram, so new people wait for a place (2 waiting now). More people: Shared $25/month, or Dedicated $100/month with your own iMessage number, at https://flow.engineer/dashboard/plans?plan=shared (the workspace owner buys it).";
+const PLANS_FULL = "Next: the free shared line is full on Telegram, so new people wait for a place (2 waiting now). For more people, give this project its own line on that channel's page in the Flow dashboard: a Telegram bot of your own, at https://flow.engineer/dashboard/plans (the organization's owner pays).";
 
-test("the paid plans are named by rule: at 80% of a trial's people, the plans page; full or holding anyone, the Shared plan's link", () => {
+test("the project's own lines are named by rule, with their prices: at 80% of a free shared line's people, and full or holding anyone, for the channels concerned", () => {
   const at = (used: number, held = 0) => plansNext({ telegram: { limit: 25, used, held } });
   assert.equal(at(19), undefined, "under 80%");
-  assert.deepEqual(at(20), { url: "https://flow.engineer/dashboard/plans", message: "the free trial is nearly full on Telegram. More people or your own iMessage number: Shared $25/month or Dedicated $100/month, at https://flow.engineer/dashboard/plans (the workspace owner buys it)." });
-  assert.equal(at(25)?.url, "https://flow.engineer/dashboard/plans?plan=shared");
-  assert.match(at(25)!.message, /^the free trial is full on Telegram, so new people wait for a place\. More people/);
+  assert.deepEqual(at(20), { url: "https://flow.engineer/dashboard/plans", message: "the free shared line is nearly full on Telegram. For more people, give this project its own line on that channel's page in the Flow dashboard: a Telegram bot of your own, at https://flow.engineer/dashboard/plans (the organization's owner pays)." });
+  assert.equal(at(25)?.url, "https://flow.engineer/dashboard/plans");
+  assert.match(at(25)!.message, /^the free shared line is full on Telegram, so new people wait for a place\. For more people/);
   assert.equal(`Next: ${plansNext({ telegram: { limit: 25, used: 25, held: 2 }, whatsapp: { limit: 25, used: 3, held: 0 } })!.message}`, PLANS_FULL);
-  assert.match(plansNext({ telegram: { limit: 25, used: 25, held: 1 }, imessage: { limit: 25, used: 24, held: 2 } })!.message, /full on Telegram and iMessage, so new people wait for a place \(3 waiting now\)/);
+  const both = plansNext({ telegram: { limit: 25, used: 25, held: 1 }, imessage: { limit: 25, used: 24, held: 2 } })!.message;
+  assert.match(both, /full on Telegram and iMessage, so new people wait for a place \(3 waiting now\)/);
+  assert.match(both, /a Telegram bot of your own, or dedicated iMessage lines at \$100\/month each \(\+\$40\/month for Outbound, to message people first\)/);
+  assert.match(plansNext({ whatsapp: { limit: 25, used: 21, held: 0 } })!.message, /nearly full on WhatsApp\. .*a WhatsApp number of your own at \$15\/month/);
+  assert.doesNotMatch(both, /Shared|\$25/, "the Shared plan is gone");
   assert.equal(plansNext({ whatsapp: { limit: 300, used: 299 } }), undefined, "an older answer counting messages");
   assert.equal(plansNext({ telegram: { limit: null, used: 900, held: 0 } }), undefined, "an unlimited trial");
   assert.equal(plansNext(null), undefined);
@@ -1140,12 +1144,12 @@ test("link and setup --display-name rename the agent: package.json's displayName
 
 const TEAM = { workspace_id: "acc_team1", workspace_name: "Team" };
 
-test("setup --workspace sends it, keeps the answered acc_ id in .env and names the workspace; later runs send the kept id; status shows it", async (t) => {
+test("setup --org (or its older name --workspace) sends it, keeps the answered acc_ id in .env and names the organization; later runs send the kept id; status shows it", async (t) => {
   const flow = await flowServer([], 200, { setup: TEAM });
   t.after(flow.close);
   const cwd = agentDir();
   const env = { FLOW_FRAMEWORK_TOKEN: TOKEN };
-  const first = await run(["setup", "--workspace", "team", "--json"], { url: flow.url, config: temp(), cwd, env });
+  const first = await run(["setup", "--org", "team", "--json"], { url: flow.url, config: temp(), cwd, env });
   assert.equal(first.code, 0, first.err);
   assert.equal(setupCall(flow).body.workspace, "team");
   assert.ok(!("rotate" in setupCall(flow).body), "a folder with no keys yet makes them there, with nothing to rotate");
@@ -1156,17 +1160,20 @@ test("setup --workspace sends it, keeps the answered acc_ id in .env and names t
   assert.equal(again.code, 0, again.err);
   assert.equal(setupCall(flow).body.workspace, "acc_team1", "the kept workspace is sent without the flag");
   assert.ok(!("rotate" in setupCall(flow).body));
-  assert.match(again.out, /^Workspace: Team \(acc_team1\)$/m);
+  assert.match(again.out, /^Organization: Team \(acc_team1\)$/m);
 
   const same = await run(["setup", "--workspace", "acc_team1"], { url: flow.url, config: temp(), cwd, env });
   assert.equal(same.code, 0, same.err);
-  assert.ok(!("rotate" in setupCall(flow).body), "the same workspace rotates nothing");
+  assert.ok(!("rotate" in setupCall(flow).body), "the same workspace, by its older flag, rotates nothing");
+  const both = await run(["setup", "--org", "acc_team1", "--workspace", "Other"], { url: flow.url, config: temp(), cwd, env });
+  assert.equal(both.code, 1);
+  assert.match(both.err, /--org and --workspace name the same thing/);
 
   const shown = await run(["status", "--json"], { url: flow.url, config: temp(), cwd, env });
   assert.equal(shown.lines[0]!.workspace, "acc_team1");
   assert.equal(setupCall(flow).body.workspace, "acc_team1", "status asks about the agent in its own workspace");
   const personal = await run(["status"], { url: flow.url, config: temp(), cwd: agentDir() });
-  assert.match(personal.out, /^Workspace: personal$/m);
+  assert.match(personal.out, /^Organization: personal$/m);
 });
 
 test("setup --workspace naming another workspace makes the cloud and traces keys again there and replaces them in .env; Messaging's key and FLOW_KEY stay", async (t) => {
@@ -1211,7 +1218,7 @@ test("setup --workspace against a flow.engineer that answers no workspace_id kee
   const result = await run(["setup", "--workspace", "Team", "--json"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
   assert.equal(result.code, 3);
   assert.equal(result.lines.at(-1)!.error.code, "workspace_unsupported");
-  assert.match(result.err, /flow\.engineer does not support --workspace yet; the agent was set up in your personal workspace\./);
+  assert.match(result.err, /flow\.engineer does not support --org yet; the agent was set up in your personal workspace\./);
   const dotenv = readFileSync(join(cwd, ".env"), "utf8");
   assert.match(dotenv, /^FLOW_FRAMEWORK_CLOUD_KEY=/m);
   assert.ok(!dotenv.includes("FLOW_FRAMEWORK_WORKSPACE"));
@@ -1290,7 +1297,7 @@ test("setup --live asks for the live key only, writes FLOW_LIVE_KEY over an olde
   assert.equal(human.out, [
     "In .env:",
     "  FLOW_LIVE_KEY=flow_live_…R3ad  replaced",
-    "Workspace: Team (acc_team1)",
+    "Organization: Team (acc_team1)",
     "Text: de-identified (names, phones, emails, ids, addresses are placeholders)",
     "What it can do:",
     ...CHECKLIST_LINES,

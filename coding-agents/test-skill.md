@@ -450,8 +450,8 @@ India cell has no runners yet: `--run-in-cloud` there says it is not available i
 The owner does these; never ask for the key in chat or print it:
 
 1. Sign in at https://flow.engineer/observe (Google, GitHub or an email link).
-2. Workspace → New agent.
-3. On the agent's Developers page, "Make a CI key". It starts with `oci_` and is shown once.
+2. Organization → Projects → New project (or open the agent's project).
+3. On the project's Developers page, "Make a CI key". It starts with `oci_` and is shown once.
 4. Put it in the agent's `.env` as `FLOW_FRAMEWORK_CLOUD_KEY` (never on the command line).
 5. `npx @flow-engineer/flow test --cloud https://flow.engineer/observe --no-customer-data` from the agent's folder (`--cloud` is that address by default).
 
