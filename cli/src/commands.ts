@@ -279,18 +279,21 @@ export interface Command {
 }
 
 /** What `flow cli pack` writes into a packed CLI (esbuild's define); never set in the source. */
-declare const __FLOW_CLI_RELEASE__: { version: string; update: { command: string; latest: string } } | undefined;
+declare const __FLOW_CLI_RELEASE__: { version: string; update: { command: string; windows?: string; latest: string } } | undefined;
 
 /**
  * The CLI file's configuration. Packed by `flow cli pack`, its version is the release's, and
- * update's command and latest, where the file leaves them out, are the address it is served from.
+ * update's command and latest, where the file leaves them out, are the address it is served from
+ * (on Windows, its install.ps1).
  */
 export function defineCli(config: CliConfig): CliConfig {
   const problems = signInProblems(config, commandEntries(config).flatMap(([w, c]) => [w, ...(!isCustom(c) && c.alias ? [c.alias] : [])]));
   if (problems.length) throw new Error(`${config.name}: ${problems.join("; ")}`);
   if (typeof __FLOW_CLI_RELEASE__ === "undefined") return config;
   const release = __FLOW_CLI_RELEASE__;
-  return { ...config, version: release.version, update: { command: config.update?.command ?? release.update.command, latest: config.update?.latest ?? release.update.latest } };
+  // On Windows the packed CLI updates itself with install.ps1 (a CLI packed earlier has no windows command).
+  const command = process.platform === "win32" && release.update.windows ? release.update.windows : release.update.command;
+  return { ...config, version: release.version, update: { command: config.update?.command ?? command, latest: config.update?.latest ?? release.update.latest } };
 }
 
 /**

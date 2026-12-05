@@ -1,4 +1,4 @@
-// covers: testing/src/cli-pack.ts testing/src/install.sh testing/src/deploy.ts cli/src/commands.ts cli/src/run.ts
+// covers: testing/src/cli-pack.ts testing/src/install.sh testing/src/install.ps1 testing/src/deploy.ts cli/src/commands.ts cli/src/run.ts
 // `flow cli pack` against a fake cloud: an agent folder's CLI file bundled for the hosted address,
 // what the bundle carries (server, version, update, files), the files written beside it, and the
 // installer they make, run in a fresh home; then what pack refuses.
@@ -88,7 +88,7 @@ test("flow cli pack --server staging bundles the CLI for the hosted address: its
   const bytes = readFileSync(tgz);
   assert.match(answer.release.version, /^0\.1\.0-staging\.[0-9a-f]{7,}$/, "package.json's version, the server's name, the commit");
   assert.deepEqual(answer.release, { name: "acme", display_name: "Acme's Coffee", version: answer.release.version, sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length, server: `${base}/mcp` });
-  assert.deepEqual(answer.files, { tgz, installer: join(out, "install.sh"), release: join(out, "release.json") });
+  assert.deepEqual(answer.files, { tgz, installer: join(out, "install.sh"), windows_installer: join(out, "install.ps1"), release: join(out, "release.json") });
   assert.deepEqual(JSON.parse(readFileSync(join(out, "release.json"), "utf8")), answer.release);
   assert.ok(calls.includes("GET /v1/hosting/address?environment=staging Bearer oci_key"), "the address is asked of the cloud with the CI key");
 
@@ -116,6 +116,13 @@ test("flow cli pack --server staging bundles the CLI for the hosted address: its
   assert.match(script, /PREFIX="\$\{ACME_HOME:-\$HOME\/\.\$NAME\}"/);
   assert.doesNotMatch(script, /__FLOW_CLI_(?!BASE_URL__)/);
   execFileSync("sh", ["-n", join(out, "install.sh")]);
+
+  const windows = readFileSync(join(out, "install.ps1"), "utf8");
+  assert.match(windows, /^  \$BaseUrl = '__FLOW_CLI_BASE_URL__'$/m, "the base URL is left for Flow's hosting to fill in, as in install.sh");
+  assert.match(windows, new RegExp(`^  \\$Sha256 = '${answer.release.sha256}'$`, "m"));
+  assert.match(windows, /^  \$DisplayName = 'Acme''s Coffee'$/m, "a quote doubled inside PowerShell's single quotes");
+  assert.match(windows, /\$env:ACME_HOME/);
+  assert.doesNotMatch(windows, /__FLOW_CLI_(?!BASE_URL__)/);
 });
 
 // Packed, the discovery worker is the bundle's own file, which is also the CLI file: started for a
@@ -211,7 +218,7 @@ test("pack refuses a CLI that does not start through a link, as npm installs it"
   assert.match(printed, /The packed CLI's --help printed no USAGE \(nothing at all: does src\/cli\.ts run runCli when started through a link\? Compare realpathSync\(process\.argv\[1\]\)/);
 });
 
-test("an https --server makes a custom build; --base-url, where it is served from yourself, is written into install.sh", async () => {
+test("an https --server makes a custom build; --base-url, where it is served from yourself, is written into install.sh and install.ps1", async () => {
   const dir = cliAgentFolder(scratch);
   const out = mkdtempSync(join(scratch, "out-"));
   const { code, stdout, printed } = await flowCli(["pack", "--server", "https://mcp.acme.example/mcp", "--base-url", "https://get.acme.example/", "--out", out, "--dir", dir, "--json"]);
@@ -220,6 +227,7 @@ test("an https --server makes a custom build; --base-url, where it is served fro
   assert.match(release.version, /^0\.1\.0-custom\.[0-9a-f]{7,}$/);
   assert.equal(release.server, "https://mcp.acme.example/mcp");
   assert.match(readFileSync(join(out, "install.sh"), "utf8"), /^BASE_URL="https:\/\/get\.acme\.example"$/m);
+  assert.match(readFileSync(join(out, "install.ps1"), "utf8"), /^  \$BaseUrl = 'https:\/\/get\.acme\.example'$/m);
   const help = execFileSync(process.execPath, [join(unpack(join(out, "acme.tgz")), "dist", "cli.js"), "update", "--help"], { env: fresh(), encoding: "utf8" });
   assert.match(help, /Runs: curl -fsSL https:\/\/get\.acme\.example \| sh/);
 });

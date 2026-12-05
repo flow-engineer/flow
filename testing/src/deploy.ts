@@ -36,7 +36,7 @@ import { parseArgs } from "node:util";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { RUN } from "../../src/names.ts";
-import { fixedServer, packCli, PackError, type PackedCli } from "./cli-pack.ts";
+import { fixedServer, packCli, PackError, windowsInstallCommand, type PackedCli } from "./cli-pack.ts";
 import { agentVersion } from "../../src/traces.ts";
 import { Failed, hostedOf, withReads, type HostedRead } from "./conversations.ts";
 import type { Reads } from "./flow-tools.ts";
@@ -1348,6 +1348,8 @@ export const CLI_RELEASE_USAGE = `Usage:
       all a computer needs to run it, and writes into <out>:
         <name>.tgz     the package: npm install --global <name>.tgz installs it
         install.sh     its installer: curl -fsSL <base-url> | sh
+        install.ps1    its installer on Windows, served at <base-url>/cli.ps1:
+                       powershell -c "irm <base-url>/cli.ps1 | iex"
         release.json   { name, display_name, version, sha256, size, server }
   flow cli publish --env staging|production [--server <url>] [--change-server] [--dir <folder>] [--json]
       Packs it for that environment's hosted agent and makes it the version the agent serves:
@@ -1366,9 +1368,9 @@ export const CLI_RELEASE_USAGE = `Usage:
                written in src/cli.ts, which must be there once.
                The CLI keeps sign-ins by server: never change it for a CLI people already use.
                publish takes an https URL to pack for a domain of the agent other than its address.
-  --base-url   Where you serve install.sh and <name>-<version>.tgz yourself: install.sh downloads
-               <base-url>/cli/<name>-<version>.tgz. Without it install.sh is for Flow's hosting,
-               which fills in the address it serves it from.
+  --base-url   Where you serve install.sh, install.ps1 (at <base-url>/cli.ps1) and
+               <name>-<version>.tgz yourself: both download <base-url>/cli/<name>-<version>.tgz.
+               Without it they are for Flow's hosting, which fills in the address it serves them from.
   --out        Where pack writes (default: release/ in the agent's folder).
   --dir        The agent's folder (default: .).
   --json       Print one JSON answer on stdout (progress goes to stderr).
@@ -1437,7 +1439,7 @@ export async function cliReleaseCli(argv: string[], env: NodeJS.ProcessEnv = pro
       const hosted = https(values.server) ? undefined : (values.server as "staging" | "production");
       const out = values.out ? resolve(values.out) : join(dir, "release");
       const release = hosted ? await packHosted(ctx, hosted, undefined, out, values["base-url"]) : await packCli({ dir, server: values.server!, label: "custom", base: (values["base-url"] ?? new URL(values.server!).origin).replace(/\/+$/, ""), baseUrl: values["base-url"], out, say });
-      const files = { tgz: join(out, `${release.name}.tgz`), installer: join(out, "install.sh"), release: join(out, "release.json") };
+      const files = { tgz: join(out, `${release.name}.tgz`), installer: join(out, "install.sh"), windows_installer: join(out, "install.ps1"), release: join(out, "release.json") };
       const next = hosted ? `${RUN} cli publish --env ${hosted} (or npm install --global ${files.tgz} to try it here)` : `npm install --global ${files.tgz} (tries it on this computer)`;
       if (json) console.log(JSON.stringify({ ok: true, release, files, next }));
       say(`Next: ${next}`);
@@ -1508,6 +1510,8 @@ interface CliCurrent {
   published_at: string;
   published_by: string;
   rolled_back_from: string | null;
+  /** install-<version>.ps1 when the release has a Windows installer; older clouds do not say. */
+  windows_installer?: string | null;
   /** The server packed into it; older clouds do not say. */
   server?: string;
 }
@@ -1540,6 +1544,8 @@ interface Published {
   current: CliCurrent;
   /** How people install it: curl -fsSL <base> | sh. */
   install: string;
+  /** On Windows, when the host serves its install.ps1 at /cli.ps1. */
+  windows_install?: string;
 }
 
 /** Packs the CLI for an environment into a folder of its own, then publishes it. */
@@ -1567,18 +1573,23 @@ async function publish(ctx: CliCtx, environment: string, packed: PackedCli, out:
       "server_changed",
     );
   }
-  const made = await ctx.api<{ release: CliRelease; uploads?: { tgz: string; installer: string } }>("POST", "/v1/hosting/cli/releases", { environment, name, display_name, version, sha256, size, server });
+  const made = await ctx.api<{ release: CliRelease; uploads?: { tgz: string; installer: string; windows_installer?: string } }>("POST", "/v1/hosting/cli/releases", { environment, name, display_name, version, sha256, size, server });
   // A version already published needs no upload: publishing the current one again changes nothing.
+  // install.ps1 goes up when the host asks for it (hosting that serves /cli.ps1).
   if (made.release.status !== "published" && made.uploads) {
-    for (const [url, file, type] of [[made.uploads.tgz, `${name}.tgz`, "application/gzip"], [made.uploads.installer, "install.sh", "text/x-shellscript; charset=utf-8"]] as const) {
+    const files: Array<readonly [string, string, string]> = [[made.uploads.tgz, `${name}.tgz`, "application/gzip"], [made.uploads.installer, "install.sh", "text/x-shellscript; charset=utf-8"]];
+    if (made.uploads.windows_installer) files.push([made.uploads.windows_installer, "install.ps1", "text/plain; charset=utf-8"]);
+    for (const [url, file, type] of files) {
       const put = await fetch(url, { method: "PUT", headers: { "content-type": type }, body: readFileSync(join(out, file)) });
       if (!put.ok) throw new Refused(`the upload of ${file} failed (${put.status})`, "upload_failed");
     }
   }
   const done = await ctx.api<{ release: CliRelease; current: CliCurrent }>("POST", `/v1/hosting/cli/releases/${encodeURIComponent(version)}/publish`, { environment });
-  const install = `curl -fsSL ${new URL(packed.server).origin} | sh`;
-  ctx.say(`Published ${name} ${version} to ${environment} (${(size / 1024).toFixed(0)} KB). ${install}`);
-  return { release: done.release, current: done.current, install };
+  const origin = new URL(packed.server).origin;
+  const install = `curl -fsSL ${origin} | sh`;
+  const windows = done.current.windows_installer ? windowsInstallCommand(origin) : undefined;
+  ctx.say(`Published ${name} ${version} to ${environment} (${(size / 1024).toFixed(0)} KB). ${install}${windows ? `; on Windows: ${windows}` : ""}`);
+  return { release: done.release, current: done.current, install, ...(windows ? { windows_install: windows } : {}) };
 }
 
 /** `flow cli rollback`: serves an earlier published version again. */
