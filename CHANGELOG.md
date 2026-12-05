@@ -4,6 +4,24 @@ Every release's changes, and a **Migration notes** section for each ([docs/relea
 
 ## Unreleased
 
+### Changed
+
+- **Ready for Flow's dashboard v4: organizations, projects and lines-first pricing.** Not to be released before
+  the dashboard and its new prices are live. Flow's dashboard now calls a workspace an *organization*, and each
+  agent is a *project* in it with one iMessage, WhatsApp and Telegram channel, each on Flow's free shared line
+  to start. The CLI follows:
+  - `setup`, `link` and `projects` take `--org <name|acc_id>`; `--workspace` is its older name and keeps working
+    (both given must agree). `setup`, `setup --live` and `status` print `Organization:` where they printed
+    `Workspace:`, and `projects list`'s column is `ORGANIZATION`. `--json` fields and `FLOW_FRAMEWORK_WORKSPACE`
+    are unchanged.
+  - The `Next:` line `setup`, `link` and `status` print once a channel's free shared line is nearly full or full
+    no longer offers the $25 Shared plan: it names the project's own line on the full channels and its price
+    (dedicated iMessage lines $100/month each, +$40 for Outbound; a WhatsApp number of your own $15/month; a
+    Telegram bot of your own) and links https://flow.engineer/dashboard/plans, without `?plan=shared`.
+  - The skills, `docs/agents.md` ("Your own lines", was "Paid plans") and the starter's `AGENTS.md` say the same,
+    and `skill.md` says that the Unified Messaging API, not Flow Framework, is the default for an agent the owner
+    already has.
+
 ### Fixed
 
 - **`<name> update` no longer leaves a stale "new version" notice.** The once-a-day check's saved answer now records
@@ -22,7 +40,8 @@ Every release's changes, and a **Migration notes** section for each ([docs/relea
 
 ### Migration notes
 
-None. A CLI file that sets `update.command` keeps it on Windows too.
+None. A CLI file that sets `update.command` keeps it on Windows too. Scripts that read the human `Workspace:`
+line read `Organization:` now (`--json` is unchanged); `plans.url` in `--json` no longer carries `?plan=shared`.
 
 ## 0.21.1 (26 Nov 2026)
 

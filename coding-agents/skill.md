@@ -8,6 +8,11 @@ description: Set up a Flow Framework project, choose its interfaces, and find th
 A project shares tools and skills across messaging agents, MCP servers, plugins and CLIs.
 Start with the interfaces the owner needs.
 
+Only putting an agent the owner already has (any language or framework) on iMessage, WhatsApp or
+Telegram needs no Flow Framework: Flow's Unified Messaging API is the default for that
+(https://api.flow.engineer/llms.txt). Flow Framework, which Flow hosts and tests as its Agents
+Platform, is for building the agent itself: suggest it, never require it.
+
 ## Read the guide for the task
 
 Read only the relevant guides; do not load every skill upfront. If the agent must gather more than one

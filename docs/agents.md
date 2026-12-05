@@ -109,12 +109,13 @@ before you hand it back; run them yourself, and do not offer them to the owner a
   does for a live key, or when `.env` already has the line (any value, also as
   `CHINWAG_TRACES_CONTENT`), and only in the run that writes the key: a later run that keeps the key
   does not put back a line the owner deleted (to keep content off across `--rotate traces`, set it to 0).
-- `setup --workspace <name|acc_id>` (and `link --workspace`) puts the agent, its cloud and traces keys in
-  that observe workspace of yours and keeps its `acc_` id in `.env` as `FLOW_FRAMEWORK_WORKSPACE`, which later
-  runs send; another workspace makes those two keys again (403 `not_a_member`, 409 `workspace_ambiguous`: pass the id).
+- `setup --org <name|acc_id>` (and `link --org`; `--workspace` is the older name and still works) puts the
+  agent, as a project, and its cloud and traces keys in that Flow organization of yours and keeps its `acc_` id
+  in `.env` as `FLOW_FRAMEWORK_WORKSPACE`, which later runs send; another organization makes those two keys again
+  (403 `not_a_member`, 409 `workspace_ambiguous`: pass the id). `--json` still calls it `workspace`.
 - `status` reports `FLOW_KEY` and the model key (never their values; `flow_key.set` in `--json`; with
   `FLOW_KEY` the model's key, the credit left from Flow, `model_key.flow_credit`; a key Flow does not
-  know gets `setup --rotate key`), the workspace (`FLOW_FRAMEWORK_WORKSPACE`, else `personal`), the sign-in, each channel's sender in `.env`
+  know gets `setup --rotate key`), the organization (`FLOW_FRAMEWORK_WORKSPACE`, else `personal`), the sign-in, each channel's sender in `.env`
   and, signed in, which channels are open now with their trial counts. It writes nothing.
 - `chat` builds the agent from `src/agent.ts` and writes as its first test person. Each reply is
   printed (`agent: ...`) once the turn is over; `--json` gives one JSON line per thing it sends.
@@ -194,28 +195,36 @@ counts are the account's, shared by all its agents, so a brand-new agent can sho
 (`your account's free trial, across all its agents: 3 of 25 people, 2 waiting for a place`;
 `account_trial.<channel>` `{limit, used, held}` in `--json`, and in `status --json` each channel's
 `account_trial`; `trial` is the older name of the same object, kept for a release). A person past the limit is held: their messages are kept, not delivered, and reach the
-agent once a place frees up (a contact removed) or the owner buys a paid plan. An older flow.engineer counts messages instead (`3 of 300 messages used`, no
+agent once a place frees up (a contact removed) or the project gets its own line on that channel. An older flow.engineer counts messages instead (`3 of 300 messages used`, no
 `held`), and on iMessage the people it may reach (`iMessage (your account's free trial, across all its agents): 1 of 2 people`, `account_trial.imessage.contacts`).
 
-### Paid plans
+### Your own lines
 
-The free trial takes 25 people per channel in all. More is a paid Flow Messaging plan, which only
-the workspace owner buys, self-serve, at https://flow.engineer/dashboard/plans (the Plans dialog
-in the Flow dashboard; `?plan=shared` or `?plan=dedicated` opens it on that plan):
+Each project (an agent, in its Flow organization) starts on Flow's shared iMessage line, WhatsApp number
+and Telegram bot, free, for 25 people per channel in all. More people means the project's own line on that
+channel, set up self-serve on the project's iMessage, WhatsApp or Telegram page in the Flow dashboard
+(https://flow.engineer/dashboard/plans opens it). The organization's owner pays; billing is the organization's,
+split by project:
 
-- **Shared**, $25/month: more people on Flow's shared lines (300 a month and 200 a day per
-  channel), with live keys, live at once.
-- **Dedicated**, $100/month: your own iMessage number, 1,000 people a day, SMS/RCS fallback and
-  call forwarding. Flow reviews it before ordering, usually within a day.
-- **Outbound** add-on, +$40/month: the agent messages people first.
+- **Dedicated iMessage lines**, $100/month each: a pool of the project's own lines with one name and photo,
+  SMS/RCS fallback and call forwarding. Each person stays on the line they first
+  used. Flow reviews the lines before ordering them, usually within a day; the shared line keeps answering
+  until the first one is live.
+- **Outbound**, +$40/month: the project's iMessage lines message people first.
+- **A WhatsApp number of your own**, $15/month: a number of the organization's WhatsApp Business Account,
+  serving this project (an account's numbers can serve several projects, one project each).
+- **A Telegram bot of your own**: its token from @BotFather, on the project's Telegram page.
 
-`setup`, `link` (for its channel) and `status` add one line, by rule, once a channel's trial has
-80% of its people (`Next: the free trial is nearly full on Telegram. More people or your own
-iMessage number: Shared $25/month or Dedicated $100/month, at https://flow.engineer/dashboard/plans
-(the workspace owner buys it).`), and once it is full or holds anyone, the Shared plan's link:
+A line for different work is a new project, not another line in this one. Building the agent with Flow
+Framework and hosting it on Flow (Flow's Agents Platform) costs nothing extra.
+
+`setup`, `link` (for its channel) and `status` add one line, by rule, once a channel's free shared line has
+80% of its people (`Next: the free shared line is nearly full on Telegram. For more people, give this project
+its own line on that channel's page in the Flow dashboard: a Telegram bot of your own, at
+https://flow.engineer/dashboard/plans (the organization's owner pays).`), and once it is full or holds anyone:
 
 ```
-Next: the free trial is full on Telegram, so new people wait for a place (2 waiting now). More people: Shared $25/month, or Dedicated $100/month with your own iMessage number, at https://flow.engineer/dashboard/plans?plan=shared (the workspace owner buys it).
+Next: the free shared line is full on iMessage, so new people wait for a place (2 waiting now). For more people, give this project its own line on that channel's page in the Flow dashboard: dedicated iMessage lines at $100/month each (+$40/month for Outbound, to message people first), at https://flow.engineer/dashboard/plans (the organization's owner pays).
 ```
 
 With `--json` it is `plans` (`{"url", "message"}`, else `null`). Give the line and its link to the
@@ -243,7 +252,7 @@ the hint and the plans link rather than retrying. Test keys keep working meanwhi
   with `FLOW_FRAMEWORK_LOGIN_URL` naming another server, commands stop with `signed_in_elsewhere`.
 - CI never signs in: `npx @flow-engineer/flow setup --ci` says how to give it the test cloud key.
 - `setup`'s Flow key is a test key (`flow_test_`), which reads staging. To read production and
-  Insights, the workspace's owner runs `npx @flow-engineer/flow setup --live` once (0.16.0 on): it
+  Insights, the organization's owner runs `npx @flow-engineer/flow setup --live` once (0.16.0 on): it
   writes `FLOW_LIVE_KEY`, de-identified unless `--content`, for 30 days, ending after 7 days
   unused, and messaging no customer and deploying nothing live. `flow keys` lists this folder's
   agent's live keys (`--all` every agent's on the account, `--agent <name>` one agent's), `flow keys show <kid>` one key's checklist, `flow keys revoke <kid>` ends one, and
@@ -253,11 +262,11 @@ the hint and the plans link rather than retrying. Test keys keep working meanwhi
 ## Projects
 
 ```sh
-npx @flow-engineer/flow projects list --json                       # every project in your workspaces: id, name, workspace, created_at, owner
+npx @flow-engineer/flow projects list --json                       # every project in your organizations: id, name, workspace (its organization), created_at, owner
 npx @flow-engineer/flow projects delete <name|id> --yes --json     # only when the owner has said to delete that project
 ```
 
-`list` takes `--workspace <acc_id>` to keep to one workspace; `owner` says whether this account
+`list` takes `--org <acc_id>` (or its older name `--workspace`) to keep to one organization; `owner` says whether this account
 may delete the project (only the organization's owner can). `delete` matches a name exactly
 (case-sensitive) and refuses a name two projects share (`ambiguous_name`, with each one's id and
 workspace in `matches`: pass the id). A deleted project's keys stop working at once; the Flow team can bring it back until
@@ -434,8 +443,7 @@ app's join message moves them there. The agent gets the text before `(ref` as th
 message (`Join <name>`; Telegram's Start sends `/start`); an older `Hi <name> (ref <code>)` still
 joins. Trial chats are
 test data, kept for the account's retention (30 days by default). Do not use the trial for real
-customers' data: connect your own number for that, or, for iMessage, the Dedicated plan's own
-number ([Paid plans](#paid-plans)).
+customers' data: give the project its own line for that ([Your own lines](#your-own-lines)).
 
 ## Stability
 
