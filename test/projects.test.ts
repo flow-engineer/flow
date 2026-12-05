@@ -64,17 +64,17 @@ function run(args: string[], url: string, token: string | null = TOKEN) {
   );
 }
 
-test("list shows each project's name, workspace, id, date made and whether you can delete it; --workspace is sent, and --json gives the list", async (t) => {
+test("list shows each project's name, organization, id, date made and whether you can delete it; --workspace is sent, and --json gives the list", async (t) => {
   const flow = await flowServer();
   t.after(flow.close);
   const all = await run(["list"], flow.url);
   assert.equal(all.code, 0, all.err);
   assert.equal(all.out, [
-    "NAME  WORKSPACE  ID         CREATED     CAN DELETE",
-    "cafe  Team       agt_cafe1  2026-10-01  yes",
-    "shop  Team       agt_shop1  2026-10-12  no (owner only)",
-    "twin  Team       agt_twin1  2026-10-20  yes",
-    "twin  Home       agt_twin2  2026-10-21  yes",
+    "NAME  ORGANIZATION  ID         CREATED     CAN DELETE",
+    "cafe  Team          agt_cafe1  2026-10-01  yes",
+    "shop  Team          agt_shop1  2026-10-12  no (owner only)",
+    "twin  Team          agt_twin1  2026-10-20  yes",
+    "twin  Home          agt_twin2  2026-10-21  yes",
     "",
   ].join("\n"));
   assert.deepEqual(flow.seen[0], { method: "GET", path: "/cli/projects", auth: `Bearer ${TOKEN}` });

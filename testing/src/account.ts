@@ -39,22 +39,23 @@ export const ACCOUNT_LINES = `  flow login [--wait | --no-wait] [--timeout <s>] 
                             waiting for the same code, --no-wait returns at once
   flow logout [--json]      End this machine's sign-in and delete its token
   flow whoami [--json]      Show the account you are signed in as
-  flow setup [--replace] [--rotate <keys> [--now]] [--workspace <name|acc_id>] [--display-name <name>] [--ci] [--json]
+  flow setup [--replace] [--rotate <keys> [--now]] [--org <name|acc_id>] [--display-name <name>] [--ci] [--json]
                             Write this agent's keys (its Flow key FLOW_KEY, which also pays for the
                             model on the account's trial credit when there is no provider key, test
                             cloud, traces, Flow Messaging) and each open channel's sender into
                             ./.env (in an agent's folder: package.json); --rotate key,cloud,traces,
                             messaging or all makes those keys again (the old FLOW_KEY works 24 h
-                            more; --now ends it at once). --workspace (here and on link) puts the
-                            agent in that observe workspace of yours, kept in .env as
+                            more; --now ends it at once). --org (here and on link) puts the agent,
+                            as a project, in that Flow organization of yours, kept in .env as
                             FLOW_FRAMEWORK_WORKSPACE; a new one makes the cloud and traces keys again
-  flow setup --live [--content] [--workspace <name|acc_id>] [--json]
+                            (--workspace is its older name and still works)
+  flow setup --live [--content] [--org <name|acc_id>] [--json]
                             Write the agent's live Flow key, FLOW_LIVE_KEY, into ./.env with safe
                             defaults: it reads production conversations, traces and Insights
                             (which flow conversations and flow insights then use), runs tests,
                             writes traces and uses the model; it messages no customer and deploys
-                            nothing live (flow keys grant send|deploy). The workspace's owner
-                            only; a health workspace gets none. Text is de-identified unless
+                            nothing live (flow keys grant send|deploy). The organization's owner
+                            only; a health organization gets none. Text is de-identified unless
                             --content. It replaces the agent's earlier live key at once, lasts 30
                             days and ends after 7 days unused. It prints what the key can do
   flow keys [list] [--all | --agent <name>] [--json]
@@ -69,18 +70,18 @@ export const ACCOUNT_LINES = `  flow login [--wait | --no-wait] [--timeout <s>] 
                             ${ADVISORY.critical}
   flow keys revoke <kid> [--json]
                             End one of them at once
-  flow link [--channel telegram|whatsapp|imessage] [--workspace <name|acc_id>] [--display-name <name>] [--timeout <s>] [--no-browser] [--json]
+  flow link [--channel telegram|whatsapp|imessage] [--org <name|acc_id>] [--display-name <name>] [--timeout <s>] [--no-browser] [--json]
                             Print the link that opens a chat with this agent from a phone; signs in
                             and runs setup first when this folder is not set up yet. --display-name
                             (here and on setup) renames the agent: package.json's displayName and
                             its prompt, agent/AGENTS.md; the phone link then says "Join <name>"
   flow status [--json]      What this folder has and lacks: FLOW_KEY and the model key (never their
-                            values) with the trial credit left, the workspace, the
+                            values) with the trial credit left, the organization, the
                             sign-in, each channel's sender in .env, and, signed in, which channels
                             are open now and their free-trial counts (the account's, across all
                             its agents; --json's account_trial). setup, link and status name
-                            the paid plans (https://flow.engineer/dashboard/plans) once a channel's
-                            trial has 80% of its people or holds new ones`;
+                            the project's own lines and their prices (https://flow.engineer/dashboard/plans)
+                            once a channel's free shared line has 80% of its people or holds new ones`;
 
 const USAGE = `Usage:\n${ACCOUNT_LINES}
 
@@ -106,6 +107,23 @@ export const EXIT = { ok: 0, usage: 1, network: 2, refused: 3, pending: 4 } as c
  */
 export function errorReport(code: string, message: string, next: string | null | undefined, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return { ok: false, error: { code, message, next: next ?? null, ...extra }, next: next ?? null };
+}
+
+/**
+ * --org, the Flow organization (dashboard v4's name for an observe workspace: its acc_ id or its name), or
+ * --workspace, its older name, which keeps working. Both given must agree. flow.engineer takes 1 to 100
+ * characters, no control characters. `projects` takes it too.
+ */
+export function orgOption(values: { org?: unknown; workspace?: unknown }): { value?: string; problem?: string } {
+  const org = typeof values.org === "string" ? values.org.trim() : undefined;
+  const old = typeof values.workspace === "string" ? values.workspace.trim() : undefined;
+  if (org !== undefined && old !== undefined && org !== old) return { problem: "--org and --workspace name the same thing (--workspace is its older name): pass one." };
+  const value = org ?? old;
+  const flag = org !== undefined ? "--org" : "--workspace";
+  if (value !== undefined && (!value || value.length > 100 || /[\u0000-\u001f\u007f]/.test(value))) {
+    return { problem: `${flag} takes an organization's name or its acc_ id, 1 to 100 characters.` };
+  }
+  return { value };
 }
 
 /** A wrong flag or value: the line and the usage on stderr, and with --json among the arguments the failure document on stdout; exit 1. */
@@ -160,7 +178,7 @@ export async function accountCli(command: string, args: string[]): Promise<numbe
           : {}),
         ...(command === "setup" ? { replace: { type: "boolean", default: false }, rotate: { type: "string" }, now: { type: "boolean", default: false }, ci: { type: "boolean", default: false }, live: { type: "boolean", default: false }, content: { type: "boolean", default: false } } : {}),
         ...(command === "link" ? { channel: { type: "string", default: "telegram" } } : {}),
-        ...(command === "link" || command === "setup" ? { "display-name": { type: "string" }, workspace: { type: "string" } } : {}),
+        ...(command === "link" || command === "setup" ? { "display-name": { type: "string" }, org: { type: "string" }, workspace: { type: "string" } } : {}),
       },
     }));
   } catch (error) {
@@ -185,7 +203,7 @@ export async function accountCli(command: string, args: string[]): Promise<numbe
   }
   const notLive = ["replace", "now", "ci", "display-name"].filter((n) => values[n] !== undefined && values[n] !== false);
   if (live && (notLive.length || rotate.some((k) => k !== "live"))) {
-    return usageExit(args, `flow setup --live takes --content, --workspace, --rotate (with no value) and --json${notLive.length ? `, not --${notLive.join(", --")}` : ""}.`, USAGE);
+    return usageExit(args, `flow setup --live takes --content, --org, --rotate (with no value) and --json${notLive.length ? `, not --${notLive.join(", --")}` : ""}.`, USAGE);
   }
   if (!live && (rotate.some((k) => !(k in ROTATE)) || (rotate.includes("all") && rotate.length > 1))) {
     return usageExit(args, `flow setup: --rotate takes ${Object.keys(ROTATE).filter((k) => k !== "all").join(", ")} (comma-separated), or all.`, USAGE);
@@ -193,11 +211,9 @@ export async function accountCli(command: string, args: string[]): Promise<numbe
   if (values.now === true && !rotate.includes("key") && !rotate.includes("all")) {
     return usageExit(args, `flow setup: --now goes with --rotate key (or all): it ends the old FLOW_KEY at once.`, USAGE);
   }
-  const workspace = typeof values.workspace === "string" ? values.workspace.trim() : undefined;
-  // flow.engineer takes a workspace's acc_ id or its name: 1 to 100 characters, no control characters.
-  if (workspace !== undefined && (!workspace || workspace.length > 100 || /[\u0000-\u001f\u007f]/.test(workspace))) {
-    return usageExit(args, `flow ${command}: --workspace takes a workspace's name or its acc_ id, 1 to 100 characters.`, USAGE);
-  }
+  const org = orgOption(values);
+  if (org.problem) return usageExit(args, `flow ${command}: ${org.problem}`, USAGE);
+  const workspace = org.value;
   const json = values.json === true;
   // Straight to the file descriptors, never buffered: a coding agent's cut-off command keeps every line.
   const out = (report: unknown) => writeAll(1, `${JSON.stringify(report)}\n`);
@@ -716,7 +732,7 @@ async function setupLiveKey(options: { content: boolean; rotate: boolean; worksp
   }
   say("In .env:");
   for (const w of written) say(`  ${w.name}=${w.value}  ${w.action}`);
-  if (space) say(`Workspace: ${space.name ? `${space.name} (${space.id})` : space.id}`);
+  if (space) say(`Organization: ${space.name ? `${space.name} (${space.id})` : space.id}`);
   say(textLine(textMode));
   // An answer with no checklist (a flow.engineer before it) names the key's scopes instead.
   if (checklist.length) {
@@ -1031,7 +1047,7 @@ async function setupEnv(options: SetupOptions, json: boolean, out: Out, say: Say
   const written = writeEnv(file, lines, before, envEntries(withTryUrl(fields)), (n) => rotatedEnv.has(n) || (options.replace && !MODEL_KEY_NAMES.includes(n)) || chosenPage(n) || regionKey(n) || n === SETUP_ENV.traces_url);
   // An older flow.engineer ignores the field and sets the agent up in the personal workspace.
   if (workspace !== undefined && !observeFailed && (typeof answer.workspace_id !== "string" || !answer.workspace_id)) {
-    const stop = new Stop("workspace_unsupported", "flow.engineer does not support --workspace yet; the agent was set up in your personal workspace.", undefined, EXIT.refused);
+    const stop = new Stop("workspace_unsupported", "flow.engineer does not support --org yet; the agent was set up in your personal workspace.", undefined, EXIT.refused);
     stop.warnings = warnings;
     throw stop;
   }
@@ -1095,7 +1111,7 @@ async function setupEnv(options: SetupOptions, json: boolean, out: Out, say: Say
   say(answer.agent_id ? `Agent ${answer.agent_id}. In .env:` : "In .env:");
   for (const w of written) say(`  ${w.name}=${w.value}  ${w.action}${w.action === "kept" ? (w.name === FLOW_KEY ? " (--rotate key makes a new one)" : " (yours differs; --replace takes the new one)") : ""}`);
   if (previous) say(previous);
-  if (answer.workspace_id) say(`Workspace: ${answer.workspace_name ? `${answer.workspace_name} (${answer.workspace_id})` : answer.workspace_id}`);
+  if (answer.workspace_id) say(`Organization: ${answer.workspace_name ? `${answer.workspace_name} (${answer.workspace_id})` : answer.workspace_id}`);
   if (answer.dashboard_url) say(`Its dashboard: ${answer.dashboard_url}`);
   // Said by link instead, once, with its link.
   if (!forLink) say(model.line);
@@ -1140,33 +1156,42 @@ const trialNote = (t: { limit: number | null; used: number; held?: number } | un
 };
 
 /**
- * Flow Messaging's paid plans, as the Plans dialog in the Flow dashboard sells them (Oct 2026). Setup's
- * answer carries no prices, so they are kept here, once. `?plan=shared` or `?plan=dedicated` opens the
- * dialog on that plan; only the workspace owner can buy.
+ * Flow's prices for a project's own lines (dashboard v4's lines-first pricing, Dec 2026): the shared
+ * lines are free to start, and more people means the project's own line on that channel, set up on
+ * the project's iMessage, WhatsApp or Telegram page in the Flow dashboard. Setup's answer carries no
+ * prices, so they are kept here, once. The link opens the dashboard's plans (it sends a v4
+ * dashboard on to the project's channel pages); the organization's owner pays.
  */
-const PLANS = { url: "https://flow.engineer/dashboard/plans", shared: "Shared $25/month", dedicated: "Dedicated $100/month" };
+const PLANS = {
+  url: "https://flow.engineer/dashboard/plans",
+  own: {
+    imessage: "dedicated iMessage lines at $100/month each (+$40/month for Outbound, to message people first)",
+    whatsapp: "a WhatsApp number of your own at $15/month",
+    telegram: "a Telegram bot of your own",
+  } as Record<string, string>,
+};
 
 /**
- * The paid plans as a next step, by rule: when a channel's free trial (counted in people, `held`
- * present) has 80% of its people or more, or holds anyone past the limit. Full or holding names the
- * Shared plan's link and that new people wait; nearly full, the plans page. Undefined otherwise (an
- * unlimited trial, or an older answer counting messages).
+ * The project's own lines as a next step, by rule: when a channel's free shared line (counted in
+ * people, `held` present) has 80% of its people or more, or holds anyone past the limit. Full or
+ * holding says that new people wait; both name the full channels' own lines, their prices and the
+ * link. Undefined otherwise (an unlimited trial, or an older answer counting messages).
  */
 export function plansNext(trial: Record<string, { limit: number | null; used: number; held?: number } | null | undefined> | null | undefined): { url: string; message: string } | undefined {
   const counted = CHANNELS.flatMap((c) => {
     const t = trial?.[c];
-    return t && typeof t.limit === "number" && typeof t.held === "number" ? [{ name: CHANNEL_NAME[c]!, limit: t.limit, used: t.used, held: t.held }] : [];
+    return t && typeof t.limit === "number" && typeof t.held === "number" ? [{ id: c, name: CHANNEL_NAME[c]!, limit: t.limit, used: t.used, held: t.held }] : [];
   });
   const names = (list: typeof counted) => list.map((t) => t.name).join(" and ");
+  const own = (list: typeof counted) => `For more people, give this project its own line on that channel's page in the Flow dashboard: ${list.map((t) => PLANS.own[t.id]).join(", or ")}, at ${PLANS.url} (the organization's owner pays).`;
   const full = counted.filter((t) => t.held > 0 || t.used >= t.limit);
   if (full.length) {
     const waiting = full.reduce((sum, t) => sum + t.held, 0);
-    const url = `${PLANS.url}?plan=shared`;
-    return { url, message: `the free trial is full on ${names(full)}, so new people wait for a place${waiting ? ` (${waiting} waiting now)` : ""}. More people: ${PLANS.shared}, or ${PLANS.dedicated} with your own iMessage number, at ${url} (the workspace owner buys it).` };
+    return { url: PLANS.url, message: `the free shared line is full on ${names(full)}, so new people wait for a place${waiting ? ` (${waiting} waiting now)` : ""}. ${own(full)}` };
   }
   const near = counted.filter((t) => t.used >= 0.8 * t.limit);
   if (!near.length) return undefined;
-  return { url: PLANS.url, message: `the free trial is nearly full on ${names(near)}. More people or your own iMessage number: ${PLANS.shared} or ${PLANS.dedicated}, at ${PLANS.url} (the workspace owner buys it).` };
+  return { url: PLANS.url, message: `the free shared line is nearly full on ${names(near)}. ${own(near)}` };
 }
 
 /** An answer's field when it is an object (flow_key, model_credit), else undefined (an older server sends none). */
@@ -1290,7 +1315,7 @@ async function status(json: boolean, out: Out, say: Say): Promise<void> {
   if (json) out({ model_key: model.report, flow_key: { set: Boolean(value(FLOW_KEY)) }, workspace, signed_in: account ? { email: account.email, account: account.account } : false, join_code: joinCode, messaging_key: Boolean(value(SETUP_ENV.messaging_key)), channels, deployed, next, plans: plans ?? null });
   if (model.report.env && model.report.env !== FLOW_KEY) say(value(FLOW_KEY) ? `${FLOW_KEY} is set.` : `${FLOW_KEY}: not set yet (${RUN} setup writes it).`);
   say(model.line);
-  say(`Workspace: ${workspace}`);
+  say(`Organization: ${workspace}`);
   say(account ? `Signed in as ${account.email}.` : current ? "Not signed in here (or flow.engineer could not be reached)." : "Not signed in.");
   for (const c of CHANNELS) {
     const { sender, open, trial } = channels[c]!;
@@ -1375,7 +1400,7 @@ async function link(options: LinkOptions, json: boolean, out: Out, say: Say): Pr
     value = dotenvValue();
   }
   const joinCode = value(SETUP_ENV.join_code);
-  if (!joinCode && value(SETUP_ENV.traces_url)) throw new Stop("messaging_unavailable", `This agent's workspace is in another region (${SETUP_ENV.traces_url} is set), where Messaging is not set up by this command yet, so there is no phone link.`, undefined, EXIT.refused);
+  if (!joinCode && value(SETUP_ENV.traces_url)) throw new Stop("messaging_unavailable", `This agent's organization is in another region (${SETUP_ENV.traces_url} is set), where Messaging is not set up by this command yet, so there is no phone link.`, undefined, EXIT.refused);
   if (!joinCode) throw new Stop("no_join_code", `Setup wrote no ${SETUP_ENV.join_code} into .env.`, NEXT.setup, EXIT.refused);
   // The server's own try_url when setup kept one for this join code and channel, else the same page built here.
   const fromServer = value(SETUP_ENV.try_url);
