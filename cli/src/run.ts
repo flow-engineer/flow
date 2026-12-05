@@ -968,13 +968,16 @@ async function updateNotice(config: CliConfig, argv: string[], io: CliIO, signal
   const env = io.env ?? process.env;
   if (!config.update?.latest || !config.version || !person(io) || env.CI || argv.includes("--json") || (argv[0] === "update" && updatesItself(config))) return undefined;
   const file = join(configDir(config), "update.json");
-  let saved: { checkedAt?: number; latest?: string; rolledBackFrom?: string } = {};
+  let saved: { checkedAt?: number; latest?: string; rolledBackFrom?: string; version?: string } = {};
   try { saved = JSON.parse(readFileSync(file, "utf8")); } catch {}
-  let newest: Newest | undefined = typeof saved.latest === "string" ? { version: saved.latest, ...(typeof saved.rolledBackFrom === "string" ? { rolledBackFrom: saved.rolledBackFrom } : {}) } : undefined;
+  // An answer saved by another build (before an update, or a file from before `version` was saved) is
+  // not reused: it would offer this build the one it replaced.
+  const mine = saved.version === config.version;
+  let newest: Newest | undefined = mine && typeof saved.latest === "string" ? { version: saved.latest, ...(typeof saved.rolledBackFrom === "string" ? { rolledBackFrom: saved.rolledBackFrom } : {}) } : undefined;
   const checkedAt = Number(saved.checkedAt);
-  if (!(Date.now() - checkedAt < UPDATE_EVERY_MS && checkedAt <= Date.now())) {
+  if (!(mine && Date.now() - checkedAt < UPDATE_EVERY_MS && checkedAt <= Date.now())) {
     // Saved before asking: a check that fails or is cut short waits a day like one that answered.
-    const save = (value: Newest | undefined) => { try { mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); writeFileSync(file, JSON.stringify({ checkedAt: Date.now(), ...(value ? { latest: value.version, rolledBackFrom: value.rolledBackFrom } : {}) }), { mode: 0o600 }); } catch {} };
+    const save = (value: Newest | undefined) => { try { mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); writeFileSync(file, JSON.stringify({ checkedAt: Date.now(), version: config.version, ...(value ? { latest: value.version, rolledBackFrom: value.rolledBackFrom } : {}) }), { mode: 0o600 }); } catch {} };
     save(newest);
     const answer = await newestVersion(config, signal);
     if (answer !== undefined) save(newest = answer);

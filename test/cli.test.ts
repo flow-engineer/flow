@@ -1220,7 +1220,7 @@ test("update says when this is the newest version, else runs the CLI file's upda
   assert.deepEqual(cliProblems(defineCli({ name: "acme", update: { command: installs }, commands: { update: { tool: "update" } } }), updateTool).errors, [], "the CLI file's own update replaces Flow's");
 });
 
-test("a person at a terminal hears of a newer version after a command, asked at most once a day; scripts and --json never", async () => {
+test("a person at a terminal hears of a newer version after a command, asked at most once a day (again after an update); scripts and --json never", async () => {
   let asked = 0;
   const latest = `${await listen((_req, res) => { asked++; res.end(JSON.stringify({ version: "1.3.0" })); })}/latest.json`;
   const cli = defineCli({ name: "acme", version: "1.2.0", directory: mkdtempSync(join(testDirectory, "flow-cli-notice-")), welcome: false, update: { command: "true", latest } });
@@ -1236,9 +1236,13 @@ test("a person at a terminal hears of a newer version after a command, asked at 
   assert.match(await run(true), /1\.3\.0/, "the saved answer is shown again");
   assert.equal(asked, 1);
   assert.equal(await run(true, ["tools", "--json"]), "");
-  writeFileSync(join(cli.directory!, "update.json"), JSON.stringify({ checkedAt: Date.now() - 25 * 60 * 60_000, latest: "1.3.0" }));
+  writeFileSync(join(cli.directory!, "update.json"), JSON.stringify({ checkedAt: Date.now() - 25 * 60 * 60_000, version: "1.2.0", latest: "1.3.0" }));
   await run(true);
   assert.equal(asked, 2, "a day later it asks again");
+  // Saved this hour by the build `acme update` replaced: its answer names that build, never offered back.
+  writeFileSync(join(cli.directory!, "update.json"), JSON.stringify({ checkedAt: Date.now(), latest: "1.2.0-production.old1111" }));
+  assert.match(await run(true), /out: 1\.3\.0 \(you have 1\.2\.0\)/);
+  assert.equal(asked, 3, "an answer saved by another build is asked again at once");
 });
 
 test("after a rollback, a CLI on the version rolled back from is offered the current one, though it is older; others are not", async () => {

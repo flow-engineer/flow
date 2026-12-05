@@ -4,6 +4,12 @@ Every release's changes, and a **Migration notes** section for each ([docs/relea
 
 ## Unreleased
 
+### Fixed
+
+- **`<name> update` no longer leaves a stale "new version" notice.** The once-a-day check's saved answer now records
+  which build saved it; a different build (after an update) asks again at once. Before, a CLI updated to a rebuild
+  of the same version (`0.2.0-production.<new>`) was told the build it replaced was newer, for up to a day.
+
 ### New
 
 - **The packed CLI installs on Windows.** `flow cli pack` writes `install.ps1` beside `install.sh`, and Flow's
