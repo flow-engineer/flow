@@ -319,7 +319,8 @@ export interface WakeUp {
 export interface WakeUpInput {
   /** What the agent is told then, written for itself: "check whether the seller answered question Q7; if not, remind them". */
   note: string;
-  /** When (ms since the epoch), or `inMs` from now: at least a minute ahead, at most WAKE_UP_LIMITS.maxAheadMs. */
+  /** When (ms since the epoch), or nonnegative `inMs` from now, at most WAKE_UP_LIMITS.maxAheadMs ahead.
+   * Near-term times (including `at` up to a minute overdue) move to a minute from validation. */
   at?: number;
   inMs?: number;
   /** Your name for it: one active wake-up per key in a conversation (the same key again gets that one back, `exists`), and what `cancel(key)` takes. */
@@ -357,17 +358,21 @@ function refuse(why: string): never {
   throw new Error(`flow: wake-ups: ${why}`);
 }
 
-/** Sets a wake-up; throws for one that could never work (no note, a time past or too far). */
+/** Sets a wake-up; allows a minute of clock/processing drift, keeping a minute before execution. */
 export async function addWakeUp(scope: WakeUpScope, input: WakeUpInput): Promise<WakeUpResult> {
   const now = scope.now();
   if (typeof input.note !== "string" || !input.note.trim()) refuse("a wake-up needs a note");
   if (input.note.length > WAKE_UP_LIMITS.noteChars) refuse(`a note is at most ${WAKE_UP_LIMITS.noteChars} characters`);
   if (input.key !== undefined && (typeof input.key !== "string" || !input.key || input.key.length > WAKE_UP_LIMITS.keyChars)) refuse(`a key is a string of 1 to ${WAKE_UP_LIMITS.keyChars} characters`);
   if ((input.at === undefined) === (input.inMs === undefined)) refuse("give exactly one of at or inMs");
-  const at = input.at ?? now + input.inMs!;
-  if (!Number.isFinite(at)) refuse("at is milliseconds since the epoch");
-  if (at < now + 60_000) refuse("that is less than a minute away or already past");
-  if (at > now + WAKE_UP_LIMITS.maxAheadMs) refuse(`that is more than ${WAKE_UP_LIMITS.maxAheadMs / 86_400_000} days ahead`);
+  const requestedAt = input.at ?? now + input.inMs!;
+  if (!Number.isFinite(requestedAt)) refuse("at is milliseconds since the epoch");
+  if (input.inMs !== undefined && input.inMs < 0) refuse("inMs must not be negative");
+  if (requestedAt < now - 60_000) refuse("that is more than a minute in the past");
+  if (requestedAt > now + WAKE_UP_LIMITS.maxAheadMs) refuse(`that is more than ${WAKE_UP_LIMITS.maxAheadMs / 86_400_000} days ahead`);
+  // Identity/store lookups may consume part of the caller's lead time. Preserve the minimum
+  // execution delay without rejecting a valid near-term request because of that latency.
+  const at = Math.max(requestedAt, now + 60_000);
   const quiet = input.respectQuietHours !== false;
   const row: NewSchedule = {
     id: `w_${randomUUID().slice(0, 8)}`,

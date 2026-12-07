@@ -306,6 +306,8 @@ person; `context.wakeUps?.cancel(key)` cancels the active ones with that key in 
 (`respectQuietHours: false` for work that messages no one), runs after STOP or in a pause with
 Flow refusing every send to them in that turn (its tools still run), runs past WhatsApp's window with the agent told only a template reaches them, and runs late rather
 than never after downtime. Limits in `WAKE_UP_LIMITS` (10 a person, 10,000 an agent, 90 days).
+Near-term wake-ups (including `at` up to a minute overdue) move to one minute from validation;
+`wakeUp.at` returns the adjusted time. Older timestamps and negative `inMs` still throw.
 The wake-up's turn reads the agent's records to see whether it is still needed.
 `createAgent({ wakeUps: false })` takes the model's wake-up tools away (code's still run). A nudge
 with `at` is cancelled by its idempotency key while still to come: `agent.cancelNudge(key)`.
