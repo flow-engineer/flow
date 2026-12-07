@@ -406,7 +406,9 @@ await agent.listWakeUps({ channel: "whatsapp", address: buyer });
   (an active wake-up of that person's already has the key: that one, unchanged; once it ran or was
   cancelled the key is free again), or `{ status: "refused", reason }` (`too_many_for_person`,
   `too_many_for_agent`, `unknown_person` for someone who never wrote). A note that is empty or
-  too long, or a time under a minute away or more than 90 days ahead, throws.
+  too long, a negative delay, or a time more than a minute past or 90 days ahead, throws.
+  Near-term times, including absolute times up to a minute overdue, move to a minute from
+  validation; the returned `wakeUp.at` is the adjusted time.
 - It keeps the person's rules: due in their quiet hours, it waits for them to end
   (`respectQuietHours: false` runs it at its time, for work that messages no one). After they
   texted STOP, or while they paused messages, it still runs so the agent can do its work (close

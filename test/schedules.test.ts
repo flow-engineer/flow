@@ -202,6 +202,46 @@ test("the agent wakes itself up: wake_me_up keeps its note, shown to it each tur
   assert.deepEqual(await runRows(h.db), [{ outcome: "silent", reason: null }]);
 });
 
+test("wake-ups tolerate store latency without running sooner than a minute after validation", async (t) => {
+  const h = await withSam();
+  const requestedAt = h.clock.now + 60_000;
+  const conversation = Store.prototype.conversation;
+  const lookup = t.mock.method(Store.prototype, "conversation", async function (this: Store, id: string) {
+    const row = await conversation.call(this, id);
+    h.clock.now += 400;
+    return row;
+  });
+  const result = await h.agent.wakeUp({ to: { channel: "sms", address: SAM }, at: requestedAt, note: "check the order", key: "order-check" });
+  lookup.mock.restore();
+  assert.ok(h.clock.now > requestedAt - 60_000, "the identity lookup advanced the clock");
+  assert.equal(result.status, "scheduled");
+  assert.equal(result.wakeUp.at, h.clock.now + 60_000);
+  const [saved] = await h.agent.listWakeUps({ channel: "sms", address: SAM });
+  assert.equal(saved.at, result.wakeUp.at, "the returned time is the persisted time");
+  h.clock.now = result.wakeUp.at - 1;
+  assert.equal(await h.agent.runDue(), 0);
+  h.clock.now++;
+  assert.equal(await h.agent.runDue(), 1);
+  (await h.nextCall(1)).answer(respond());
+  await h.conversation.whenIdle();
+});
+
+test("near-term wake-ups clamp at the grace boundary, but stale or invalid times still fail", async () => {
+  const h = await withSam();
+  const to = { channel: "sms", address: SAM };
+  const now = h.clock.now;
+  for (const time of [{ at: now - 60_000 }, { at: now }, { at: now + 59_999 }, { at: now + 60_000 }, { inMs: 0 }, { inMs: 1_000 }]) {
+    const result = await h.agent.wakeUp({ to, ...time, note: "check the order", key: "order-check" });
+    assert.equal(result.status, "scheduled");
+    assert.equal(result.wakeUp.at, now + 60_000);
+    await h.agent.cancelWakeUp("order-check");
+  }
+  for (const time of [{ at: now - 60_001 }, { inMs: -1 }, { at: NaN }, { inMs: Infinity }, { at: now + WAKE_UP_LIMITS.maxAheadMs + 1 }]) {
+    await assert.rejects(h.agent.wakeUp({ to, ...time, note: "check the order" }), /flow: wake-ups:/);
+  }
+  assert.deepEqual(await h.agent.listWakeUps(to), [], "rejected requests leave no wake-up");
+});
+
 test("code sets wake-ups by key and cancels them by key in any conversation; the same key again is the same wake-up; forgetting the person removes theirs", async () => {
   const SELLER = "+15550100200";
   const answered = tool({
@@ -222,7 +262,7 @@ test("code sets wake-ups by key and cancels them by key in any conversation; the
   assert.deepEqual(again, { status: "exists", wakeUp: first.status === "scheduled" ? first.wakeUp : null }, "the same key in their conversation is the wake-up already set, unchanged");
   assert.equal((await h.agent.wakeUp({ to: { channel: "sms", address: SELLER }, inMs: HOUR, note: "ask the seller again", key: "remind:Q7" })).status, "scheduled", "a key is per conversation");
   assert.deepEqual(await h.agent.wakeUp({ to: { channel: "sms", address: "+15550100999" }, inMs: HOUR, note: "x" }), { status: "refused", reason: "unknown_person" });
-  await assert.rejects(h.agent.wakeUp({ to: buyer, inMs: 1_000, note: "x" }), /less than a minute away/);
+  await assert.rejects(h.agent.wakeUp({ to: buyer, inMs: -1, note: "x" }), /inMs must not be negative/);
 
   // The seller answers: a tool in their conversation cancels by key, the buyer's wake-up too.
   await h.message("sms", SELLER, "yes, box and bill");
@@ -353,7 +393,7 @@ test("the wake-up tools refuse what would go wrong, with a reason the agent can 
 
   assert.equal((await run(wake, { note })).error, "Give in_minutes or at.");
   assert.equal((await run(wake, { note, at: "tomorrow 9am" })).error, "at is YYYY-MM-DD HH:MM.");
-  assert.equal((await run(wake, { note, at: "2026-10-12 11:00" })).error, "That is less than a minute away or already past.");
+  assert.equal((await run(wake, { note, at: "2026-10-12 11:00" })).error, "That is more than a minute in the past.");
   assert.equal((await run(wake, { note, at: "2027-02-01 09:00" })).error, "That is more than 90 days ahead.");
   const set = await run(wake, { note, at: "2026-10-13 09:00" });
   assert.equal(set.wake_up.at, "Tue 13 Oct 2026 09:00 (New York time)", "at is read in the zone the agent is told the time in");

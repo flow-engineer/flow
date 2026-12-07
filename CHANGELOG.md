@@ -6,6 +6,10 @@ Every release's changes, and a **Migration notes** section for each ([docs/relea
 
 ### Fixed
 
+- **Near-term wake-ups tolerate processing latency.** Times less than a minute ahead, including absolute
+  timestamps up to a minute overdue, move to one minute after validation. The returned `wakeUp.at` is
+  the stored time. Older timestamps, negative delays and times more than 90 days ahead still fail.
+
 - **`<name> update` no longer leaves a stale "new version" notice.** The once-a-day check's saved answer now records
   which build saved it; a different build (after an update) asks again at once. Before, a CLI updated to a rebuild
   of the same version (`0.2.0-production.<new>`) was told the build it replaced was newer, for up to a day.
@@ -22,7 +26,8 @@ Every release's changes, and a **Migration notes** section for each ([docs/relea
 
 ### Migration notes
 
-None. A CLI file that sets `update.command` keeps it on Windows too.
+No changes required. Near-term wake-ups that previously threw now schedule for a minute after validation;
+use the returned `wakeUp.at` when displaying their time. A CLI file that sets `update.command` keeps it on Windows too.
 
 ## 0.21.1 (26 Nov 2026)
 
