@@ -1,7 +1,7 @@
-// covers: testing/src/projects.ts testing/src/flow-login.ts
+// covers: testing/src/projects.ts testing/src/flow-login.ts testing/src/account.ts
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,7 +10,7 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { confirmByName } from "../testing/src/projects.ts";
-import type { Project } from "../testing/src/flow-login.ts";
+import type { Line, Project } from "../testing/src/flow-login.ts";
 
 const cli = fileURLToPath(new URL("../testing/src/cli.ts", import.meta.url));
 const TOKEN = "fcli_projects_token_5678";
@@ -22,16 +22,54 @@ const PROJECTS: Project[] = [
   { id: "agt_twin2", name: "twin", workspace: { id: "acc_home", name: "Home" }, created_at: "2026-10-21T08:00:00Z", owner: true },
 ];
 
-interface Seen { method: string; path: string; auth?: string }
+interface Seen { method: string; path: string; auth?: string; body?: Record<string, any> }
 
-/** flow.engineer's /cli/projects routes; `deleteError` is what DELETE answers instead of the deletion. */
-async function flowServer(options: { deleteError?: { status: number; code: string }; listError?: { status: number; code: string } } = {}) {
+const PROJECT = "agt_01JABCDEFGHJKMNPQRSTVWXYZ0";
+/** A project's lines as GET /cli/lines lists them: Flow's shared ones, an own iMessage line, its WhatsApp number and a pool. */
+const LINES: Line[] = [
+  { id: "snd_sharedtg", channel: "telegram", kind: "shared", mode: "test", address: "@FlowSandboxBot", display_name: "Flow", status: "active", can_initiate: false, sender_env: "FLOW_MESSAGING_TELEGRAM_SENDER" },
+  { id: "snd_sharedim", channel: "imessage", kind: "shared", mode: "test", address: "+1 555 0100 001", display_name: "Flow", status: "active", can_initiate: false, sender_env: "FLOW_MESSAGING_IMESSAGE_SENDER" },
+  { id: "snd_ownim", channel: "imessage", kind: "own", mode: "live", address: "+1 (555) 0100-777", display_name: "Cafe", status: "active", can_initiate: true, sender_env: "FLOW_MESSAGING_IMESSAGE_SENDER" },
+  { id: "snd_ownwa", channel: "whatsapp", kind: "own", mode: "live", address: "+15550100777", display_name: "Cafe", status: "active", can_initiate: true, sender_env: "FLOW_MESSAGING_WHATSAPP_SENDER" },
+  { id: "lpl_pool1", channel: "imessage", kind: "pool", mode: "live", address: null, display_name: "Cafe pool", status: "active", can_initiate: true, sender_env: "FLOW_MESSAGING_IMESSAGE_SENDER" },
+];
+const LIVE_SECRET = "fk_live_ownsecretvalue00Ab12";
+const TEST_SECRET = "fk_test_sharedsecretvalueCd34";
+
+/**
+ * flow.engineer's /cli/projects, /cli/lines and /cli/setup routes; `deleteError` is what DELETE answers instead
+ * of the deletion; `older`: a server before POST /cli/projects and /cli/lines (a bare 404); `noApp`: a project with no
+ * Messaging app until a /cli/lines/key makes it.
+ */
+async function flowServer(options: { deleteError?: { status: number; code: string }; listError?: { status: number; code: string }; older?: boolean; noApp?: boolean } = {}) {
   const seen: Seen[] = [];
-  const server = createServer((req, res) => {
-    seen.push({ method: req.method!, path: req.url!, auth: req.headers.authorization });
+  const server = createServer(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    seen.push({ method: req.method!, path: req.url!, auth: req.headers.authorization, ...(text ? { body: JSON.parse(text) } : {}) });
     const send = (status: number, body: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     const error = (e: { status: number; code: string }) => send(e.status, { error: { code: e.code, message: `It is ${e.code}.`, hint: "Ask the server." } });
     const path = new URL(req.url!, "http://x");
+    const body = text ? JSON.parse(text) : {};
+    if (options.older && (path.pathname === "/cli/lines" || path.pathname === "/cli/lines/key" || (req.method === "POST" && path.pathname === "/cli/projects"))) return send(404, {});
+    if (req.method === "POST" && path.pathname === "/cli/projects") {
+      return send(201, { project: { id: PROJECT, name: body.name, workspace: { id: "acc_team", name: body.workspace ?? "Team" }, created_at: "2026-12-08T09:00:00Z" } });
+    }
+    if (req.method === "GET" && path.pathname === "/cli/lines") {
+      const app = !options.noApp || seen.some((r) => r.path === "/cli/lines/key");
+      return send(200, { project: { id: path.searchParams.get("project"), name: "cafe" }, messaging_app: app, lines: app ? LINES : [] });
+    }
+    if (req.method === "POST" && path.pathname === "/cli/lines/key") {
+      if (typeof body.label === "string" && !/^[A-Za-z0-9 ._:-]{1,64}$/.test(body.label)) return send(400, { error: { code: "invalid_request", message: "label is 1 to 64 letters, digits, spaces, ., _, : or -.", hint: "npx @flow-engineer/flow lines list" } });
+      const secret = body.kind === "own" ? LIVE_SECRET : TEST_SECRET;
+      return send(201, { key: { id: `mk_${body.kind}`, prefix: secret.slice(0, 8), last4: secret.slice(-4), mode: body.kind === "own" ? "live" : "test", secret } });
+    }
+    if (req.method === "POST" && path.pathname === "/cli/setup") {
+      return send(200, {
+        agent_id: "agt_fa1", project: { id: body.project, name: "cafe", workspace: { id: "acc_team", name: "Team" } }, cloud_key: "oci_cloudvalue1111", traces_key: "otk_live_tracesvalue2222",
+        messaging_key: "fk_test_messagingvalue3333", telegram_sender: "snd_sharedtg", join_code: "brave-otter-1", minted: ["cloud_key", "traces_key", "messaging_key"], next: [],
+      });
+    }
     if (req.method === "GET" && path.pathname === "/cli/projects") {
       if (options.listError) return error(options.listError);
       const workspace = path.searchParams.get("workspace");
@@ -50,11 +88,11 @@ async function flowServer(options: { deleteError?: { status: number; code: strin
   return { url, seen, deletes: () => seen.filter((r) => r.method === "DELETE"), close: () => { server.closeAllConnections(); server.close(); } };
 }
 
-/** Runs the CLI with no terminal (stdin a pipe never written), signed in by FLOW_FRAMEWORK_TOKEN unless `token` is null. */
-function run(args: string[], url: string, token: string | null = TOKEN) {
+/** Runs `flow projects ...` (or, with `command`, `flow lines ...`) with no terminal (stdin a pipe never written), signed in by FLOW_FRAMEWORK_TOKEN unless `token` is null. */
+function run(args: string[], url: string, token: string | null = TOKEN, cwd?: string, command = "projects") {
   const config = mkdtempSync(join(tmpdir(), "flow-projects-"));
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: config, XDG_CONFIG_HOME: config, FLOW_FRAMEWORK_LOGIN_URL: url, ...(token ? { FLOW_FRAMEWORK_TOKEN: token } : {}) };
-  const child = spawn(process.execPath, [cli, "projects", ...args], { cwd: config, env });
+  const child = spawn(process.execPath, [cli, command, ...args], { cwd: cwd ?? config, env });
   let out = "";
   let err = "";
   child.stdout.on("data", (c) => { out += c; });
@@ -159,4 +197,157 @@ test("in a terminal, delete goes ahead only when the project's name is typed exa
   assert.equal((await ask("Cafe\n")).confirmed, false);
   assert.equal((await ask("y\n")).confirmed, false);
   assert.equal((await ask("")).confirmed, false, "Ctrl-D, the input ending, is not a yes");
+});
+
+/** An agent's folder on PROJECT: package.json, and .env holding what setup wrote (a test Messaging key, Flow's shared senders). */
+function agentOnProject(dotenv = `FLOW_FRAMEWORK_PROJECT=${PROJECT}\nFLOW_MESSAGING_KEY=fk_test_fromsetup0000Zz99\nFLOW_MESSAGING_TELEGRAM_SENDER=snd_sharedtg\nFLOW_MESSAGING_IMESSAGE_SENDER=snd_sharedim\n`) {
+  const dir = mkdtempSync(join(tmpdir(), "flow-lines-"));
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "cafe" }));
+  writeFileSync(join(dir, ".env"), dotenv);
+  return dir;
+}
+const lines = (args: string[], url: string, cwd: string) => run(args, url, TOKEN, cwd, "lines");
+const keyCalls = (flow: { seen: Seen[] }) => flow.seen.filter((r) => r.path === "/cli/lines/key").map((r) => r.body!.kind);
+
+test("projects create sends the name and workspace and prints the new id with the use step; projects use <id> is setup for that project, writing FLOW_FRAMEWORK_PROJECT", async (t) => {
+  const flow = await flowServer();
+  t.after(flow.close);
+  const made = await run(["create", "My cafe", "--workspace", "Team", "--json"], flow.url);
+  assert.equal(made.code, 0, made.err);
+  assert.deepEqual(flow.seen[0]!.body, { name: "My cafe", workspace: "Team" });
+  assert.deepEqual(made.json, { project: { id: PROJECT, name: "My cafe", workspace: { id: "acc_team", name: "Team" }, created_at: "2026-12-08T09:00:00Z" }, next: `npx @flow-engineer/flow projects use ${PROJECT}` });
+  const human = await run(["create", "cafe"], flow.url);
+  assert.equal(human.out, `Made cafe (${PROJECT}) in Team. To put this folder's agent on it: npx @flow-engineer/flow projects use ${PROJECT}\n`);
+  assert.deepEqual(flow.seen[1]!.body, { name: "cafe" });
+
+  const cwd = agentOnProject("");
+  const used = await run(["use", PROJECT, "--json"], flow.url, TOKEN, cwd);
+  assert.equal(used.code, 0, used.err);
+  const setup = flow.seen.find((r) => r.path === "/cli/setup")!;
+  assert.equal(setup.body!.project, PROJECT);
+  assert.equal(setup.body!.ambiguous, "refuse");
+  assert.deepEqual(used.json.project, { id: PROJECT, name: "cafe", workspace: { id: "acc_team", name: "Team" } });
+  assert.match(readFileSync(join(cwd, ".env"), "utf8"), new RegExp(`^FLOW_FRAMEWORK_PROJECT=${PROJECT}$`, "m"));
+  assert.equal((await run(["use", "cafe"], flow.url, TOKEN, cwd)).code, 1, "use takes an id, not a name");
+});
+
+test("on an older flow.engineer, projects create and lines say they cannot yet (exit 3), sending nothing else", async (t) => {
+  const flow = await flowServer({ older: true });
+  t.after(flow.close);
+  const made = await run(["create", "cafe", "--json"], flow.url);
+  assert.equal(made.code, 3);
+  assert.equal(made.json.error.code, "make_projects_unsupported");
+  const listed = await lines(["list"], flow.url, agentOnProject());
+  assert.equal(listed.code, 3);
+  assert.equal(listed.err, "flow.engineer cannot list lines from the CLI yet (an older server); the dashboard can.\n");
+});
+
+test("lines list shows the project's lines and which environment's file uses each; with no FLOW_FRAMEWORK_PROJECT it asks nothing and says how to get one", async (t) => {
+  const flow = await flowServer();
+  t.after(flow.close);
+  const cwd = agentOnProject();
+  writeFileSync(join(cwd, ".env.production"), "FLOW_MESSAGING_IMESSAGE_SENDER=snd_ownim\n");
+  const json = await lines(["list", "--json"], flow.url, cwd);
+  assert.equal(json.code, 0, json.err);
+  assert.equal(flow.seen[0]!.path, `/cli/lines?project=${PROJECT}`);
+  assert.deepEqual(json.json.lines.map((l: { id: string; used_in: string[] }) => [l.id, l.used_in]), [["snd_sharedtg", ["local"]], ["snd_sharedim", ["local"]], ["snd_ownim", ["production"]], ["snd_ownwa", []], ["lpl_pool1", []]]);
+  const human = await lines(["list"], flow.url, cwd);
+  assert.match(human.out, /^snd_ownim +imessage +own +live +\+1 \(555\) 0100-777 +Cafe +active +yes +production$/m);
+  assert.match(human.out, /^Next: npx @flow-engineer\/flow lines use <id> --env local\|staging\|production$/m);
+
+  const none = await lines(["list", "--json"], flow.url, agentOnProject(""));
+  assert.equal(none.code, 1);
+  assert.equal(none.json.error.code, "no_project");
+  assert.equal(none.json.next, "npx @flow-engineer/flow setup");
+  assert.equal(flow.seen.length, 2, "nothing is asked without a project");
+});
+
+test("lines use <own line> --env production makes a live key, writes it and the sender into .env.production at 0600, adds it to .gitignore and prints only the key's prefix and last 4", async (t) => {
+  const flow = await flowServer();
+  t.after(flow.close);
+  const cwd = agentOnProject();
+  writeFileSync(join(cwd, ".gitignore"), "node_modules/\n.env");
+  const used = await lines(["use", "snd_ownim", "--env", "production", "--json"], flow.url, cwd);
+  assert.equal(used.code, 0, used.err);
+  assert.deepEqual(flow.seen.find((r) => r.path === "/cli/lines/key")!.body!.kind, "own");
+  assert.equal(flow.seen.find((r) => r.path === "/cli/lines/key")!.body!.project, PROJECT);
+  assert.equal(readFileSync(join(cwd, ".env.production"), "utf8"), `FLOW_MESSAGING_KEY=${LIVE_SECRET}\nFLOW_MESSAGING_IMESSAGE_SENDER=snd_ownim\n`);
+  assert.equal(statSync(join(cwd, ".env.production")).mode & 0o777, 0o600);
+  assert.equal(readFileSync(join(cwd, ".gitignore"), "utf8"), "node_modules/\n.env\n.env.production\n");
+  assert.deepEqual(used.json.key, { kind: "own", mode: "live", minted: true, id: "mk_own", value: "fk_live_…Ab12" });
+  assert.equal(used.json.gitignore, "added");
+  assert.deepEqual(used.json.warnings, []);
+  assert.equal(used.json.next, "npx @flow-engineer/flow deploy --env production");
+  assert.ok(!used.out.includes(LIVE_SECRET) && !used.err.includes(LIVE_SECRET), "the key is never printed");
+  assert.match(readFileSync(join(cwd, ".env"), "utf8"), /^FLOW_MESSAGING_IMESSAGE_SENDER=snd_sharedim$/m, ".env is untouched");
+
+  // The same own line for staging, by its phone number: allowed, with the warning; .env.staging is ignored too.
+  const staging = await lines(["use", "+1 555 0100 777", "--env", "staging"], flow.url, cwd);
+  assert.equal(staging.code, 0, staging.err);
+  assert.match(staging.err, /^staging and production run on one Flow Messaging app in live mode: only the environment started most recently receives messages; the other stops until it is restarted\. To keep staging separate: npx @flow-engineer\/flow lines use shared --env staging\.$/m);
+  assert.match(staging.out, /^staging \(\.env\.staging\) now sends and receives on imessage \+1 \(555\) 0100-777 \(own line snd_ownim\) and whatsapp \+15550100777 \(own line snd_ownwa\)\.$/m);
+  assert.match(readFileSync(join(cwd, ".gitignore"), "utf8"), /^\.env\.staging$/m);
+
+  // Run again, the file's values are replaced and said with the old key's last 4 only.
+  const again = await lines(["use", "lpl_pool1", "--env", "production"], flow.url, cwd);
+  assert.equal(again.code, 0, again.err);
+  assert.match(again.out, /^ {2}FLOW_MESSAGING_IMESSAGE_SENDER=lpl_pool1 {2}replaced \(was snd_ownim\)$/m);
+  assert.match(again.out, /^ {2}FLOW_MESSAGING_KEY=fk_live_…Ab12 {2}unchanged$/m);
+  assert.doesNotMatch(again.out, /Added \.env\.production to \.gitignore/);
+});
+
+test("lines use shared takes the test key .env has (no key made), else makes a shared one; on .env it replaces an own line's live key and takes out the senders a test key cannot use", async (t) => {
+  const flow = await flowServer();
+  t.after(flow.close);
+  const cwd = agentOnProject();
+  const staging = await lines(["use", "shared", "--env", "staging", "--json"], flow.url, cwd);
+  assert.equal(staging.code, 0, staging.err);
+  assert.deepEqual(keyCalls(flow), [], "the test key in .env serves the shared lines");
+  assert.equal(readFileSync(join(cwd, ".env.staging"), "utf8"), "FLOW_MESSAGING_KEY=fk_test_fromsetup0000Zz99\nFLOW_MESSAGING_TELEGRAM_SENDER=snd_sharedtg\nFLOW_MESSAGING_IMESSAGE_SENDER=snd_sharedim\n");
+  assert.equal(staging.json.key.minted, false);
+  assert.deepEqual(staging.json.warnings, ["local (npm start) and staging run on one Flow Messaging app in test mode: while npm start runs, it and the deployed agent compete for messages; only the most recently started receives them."]);
+
+  const own = agentOnProject(`FLOW_FRAMEWORK_PROJECT=${PROJECT}\nFLOW_MESSAGING_KEY=${LIVE_SECRET}\nFLOW_MESSAGING_IMESSAGE_SENDER=snd_ownim\nFLOW_MESSAGING_WHATSAPP_SENDER=snd_ownwa\n`);
+  const local = await lines(["use", "shared"], flow.url, own);
+  assert.equal(local.code, 0, local.err);
+  assert.deepEqual(keyCalls(flow), ["shared"]);
+  assert.equal(readFileSync(join(own, ".env"), "utf8"), `FLOW_FRAMEWORK_PROJECT=${PROJECT}\nFLOW_MESSAGING_KEY=${TEST_SECRET}\nFLOW_MESSAGING_IMESSAGE_SENDER=snd_sharedim\nFLOW_MESSAGING_TELEGRAM_SENDER=snd_sharedtg\n`);
+  assert.match(local.out, /^ {2}FLOW_MESSAGING_KEY=fk_test_…Cd34 {2}replaced \(was fk_live_…Ab12\), a test key made now$/m);
+  assert.match(local.out, /^ {2}FLOW_MESSAGING_WHATSAPP_SENDER removed \(was snd_ownwa: a line of the project's own, which a test key cannot send from\)$/m);
+  assert.ok(!existsSync(join(own, ".gitignore")), ".env's place in .gitignore is flow init's");
+  assert.ok(!local.out.includes(TEST_SECRET) && !local.out.includes(LIVE_SECRET));
+});
+
+test("lines use refuses, asking for no key, a line the project lacks, something that is not a line, and a bad --env", async (t) => {
+  const flow = await flowServer();
+  t.after(flow.close);
+  const cwd = agentOnProject();
+  const missing = await lines(["use", "snd_nope", "--json"], flow.url, cwd);
+  assert.equal(missing.code, 1);
+  assert.deepEqual(missing.json.error, { code: "not_found", message: "This project has no line snd_nope.", next: "npx @flow-engineer/flow lines list" });
+  assert.equal((await lines(["use", "+1 999 000 0000"], flow.url, cwd)).code, 1);
+  assert.match((await lines(["use", "hello"], flow.url, cwd)).err, /hello is not a line: give snd_\.\.\., lpl_\.\.\., a phone number, or shared\./);
+  assert.equal((await lines(["use", "shared", "--env", "dev"], flow.url, cwd)).code, 1);
+  assert.deepEqual(keyCalls(flow), []);
+  assert.ok(!existsSync(join(cwd, ".env.staging")) && !existsSync(join(cwd, ".env.production")));
+});
+
+test("a project with no Messaging app lists no lines and says lines use shared makes it; lines use shared then makes the key (and so the app), lists again and writes the shared senders", async (t) => {
+  const flow = await flowServer({ noApp: true });
+  t.after(flow.close);
+  const cwd = agentOnProject(`FLOW_FRAMEWORK_PROJECT=${PROJECT}\n`);
+  const listed = await lines(["list", "--json"], flow.url, cwd);
+  assert.equal(listed.code, 0, listed.err);
+  assert.equal(listed.json.messaging_app, false);
+  assert.deepEqual(listed.json.lines, []);
+  assert.equal(listed.json.next, "npx @flow-engineer/flow lines use shared");
+  const human = await lines(["list"], flow.url, cwd);
+  assert.match(human.out, /^cafe \(agt_\w+\) has no Flow Messaging app yet, so no lines: npx @flow-engineer\/flow lines use shared \(or npx @flow-engineer\/flow setup\) makes it, with Flow's shared lines\.$/m);
+
+  const used = await lines(["use", "shared", "--json"], flow.url, cwd);
+  assert.equal(used.code, 0, used.err);
+  assert.deepEqual(flow.seen.filter((r) => r.path.startsWith("/cli/lines")).slice(2).map((r) => `${r.method} ${r.path.split("?")[0]}`), ["GET /cli/lines", "POST /cli/lines/key", "GET /cli/lines"], "the key first, then the lines again");
+  assert.match(String(flow.seen.find((r) => r.path === "/cli/lines/key")!.body!.label), /^cli:lines-local-/);
+  assert.equal(readFileSync(join(cwd, ".env"), "utf8"), `FLOW_FRAMEWORK_PROJECT=${PROJECT}\nFLOW_MESSAGING_KEY=${TEST_SECRET}\nFLOW_MESSAGING_TELEGRAM_SENDER=snd_sharedtg\nFLOW_MESSAGING_IMESSAGE_SENDER=snd_sharedim\n`);
+  assert.deepEqual(keyCalls(flow), ["shared"], "one key: the one that made the app");
 });

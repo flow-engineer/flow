@@ -30,7 +30,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { createInterface } from "node:readline";
@@ -126,7 +126,10 @@ export const DEPLOY_USAGE = `Usage:
 
 flow deploy (and deploy promote, for production) sends each non-empty .env value as a secret (the
 same names as secrets --from-env sends) before the service starts, and later only the new or changed ones: .flow/secrets.json keeps a
-hash per name, never a value. It prints names only.
+hash per name, never a value. It prints names only. .env.staging (or .env.production) goes over the
+.env for that environment: flow lines use writes a line's sender and Messaging key there. A live key
+(fk_live_, ...) goes to staging only from .env.staging, with a warning; from .env it is left out.
+Hosting's warnings (such as one line in both environments) are printed, and are --json's warnings.
 
 flow deploy first checks that hosting runs the agent's Flow Framework release line (the major.minor
 in package-lock.json, 0.4 for 0.4.11): a newer one is refused before anything is sent. A Flow whose
@@ -154,7 +157,7 @@ ${KEYS_HELP}`;
  * workspace they put the agent in. The sender ids they write are sent: the hosted agent starts
  * conversations from them (FLOW_MESSAGING_<CHANNEL>_SENDER).
  */
-const CLI_NAMES = new Set(["FLOW_FRAMEWORK_CLOUD_KEY", "CHINWAG_CLOUD_KEY", "FLOW_FRAMEWORK_CLOUD", "CHINWAG_CLOUD", "FLOW_FRAMEWORK_JOIN_CODE", "FLOW_FRAMEWORK_TRY_URL", "FLOW_FRAMEWORK_WORKSPACE"]);
+const CLI_NAMES = new Set(["FLOW_FRAMEWORK_CLOUD_KEY", "CHINWAG_CLOUD_KEY", "FLOW_FRAMEWORK_CLOUD", "CHINWAG_CLOUD", "FLOW_FRAMEWORK_JOIN_CODE", "FLOW_FRAMEWORK_TRY_URL", "FLOW_FRAMEWORK_WORKSPACE", "FLOW_FRAMEWORK_PROJECT"]);
 /** Names the host sets on the agent's service itself, which it refuses as secrets. */
 export const HOST_NAMES = /^(FLOW_AGENT_ID|FLOW_AGENT_NAME|FLOW_ENVIRONMENT|FLOW_STORE_URL|FLOW_STORE_TOKEN|FLOW_STORE_FRAMEWORK|FLOW_STORE_CHINWAG|FLOW_API_TOKEN|FLOW_PLAYGROUND_TOKEN|FLOW_CLI_BUCKET|FLOW_WEB_CHAT_SESSION_KEY|FLOW_TRUST_PROXY|AGENT_VERSION|AGENT_DIR|PORT)$|^(FLOW_STORE_|CHINWAG_TRACES_|FLOW_FRAMEWORK_TRACES_|K_)/;
 const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -201,6 +204,19 @@ function readEnvFile(file: string): Map<string, string> {
   }
 }
 
+/** A value to send as a secret and the file it came from. */
+type EnvEntry = { name: string; value: string; from: string };
+
+/**
+ * What deploy and promote send to `environment`: the .env's values with .env.staging's or
+ * .env.production's over them (flow lines use writes those), each with the file it came from.
+ */
+export function envFor(dir: string, environment: string): EnvEntry[] {
+  const merged = new Map<string, EnvEntry>();
+  for (const from of [".env", `.env.${environment}`]) for (const [name, value] of readEnvFile(join(dir, from))) merged.set(name, { name, value, from });
+  return [...merged.values()];
+}
+
 /** The agent's folder as a .tgz at `bundle`, without PACK_EXCLUDES. */
 export function pack(dir: string, bundle: string): void {
   execFileSync("tar", ["-czf", bundle, ...PACK_EXCLUDES.map((p) => `--exclude=${p}`), "-C", dir, "."], { stdio: ["ignore", "ignore", "inherit"] });
@@ -219,7 +235,15 @@ interface Deploy {
   findings: Finding[];
   error: string | null;
   url?: string | null;
+  /** Hosting's words about what it deployed anyway (the same Messaging line as the other environment, ...). */
+  warnings?: string[];
 }
+
+/** An answer's warnings: its strings only. */
+const warningsIn = (answer: unknown): string[] => {
+  const list = (answer as { warnings?: unknown } | null)?.warnings;
+  return Array.isArray(list) ? list.filter((w): w is string => typeof w === "string" && w !== "") : [];
+};
 
 export class Refused extends Error {
   readonly code: string;
@@ -499,10 +523,10 @@ async function deploy(ctx: Ctx, dir: string, env: "staging" | "production", vers
     if (withSecrets) await secretsFirst(ctx, env, "deploy");
     const put = await fetch(made.upload_url, { method: "PUT", headers: { "content-type": "application/gzip" }, body: readFileSync(bundle) });
     if (!put.ok) throw new Refused(`the upload failed (${put.status})`, "upload_failed");
-    await ctx.api("POST", `/v1/hosting/deploys/${made.deploy.id}/start`);
+    const started = await ctx.api<{ deploy?: Deploy; warnings?: string[] }>("POST", `/v1/hosting/deploys/${made.deploy.id}/start`);
     remember(ctx.dir, env, made.deploy.id);
     ctx.say(`Deploy ${made.deploy.id} to ${env}: building.`);
-    return await follow(ctx, made.deploy.id, cli);
+    return await follow(ctx, made.deploy.id, cli, {}, [...warningsIn(made), ...warningsIn(made.deploy), ...warningsIn(started), ...warningsIn(started?.deploy)]);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -579,17 +603,18 @@ async function frameworkFits(ctx: Ctx, dir: string, env: string): Promise<void> 
  * a refused one stops it there. The names sent are printed.
  */
 async function secretsFirst(ctx: Ctx, env: string, what: "deploy" | "promote"): Promise<void> {
-  const file = join(ctx.dir, ".env");
-  if (!existsSync(file)) return;
-  const sent = await sendSecrets(ctx, file, env, true);
+  const entries = envFor(ctx.dir, env);
+  if (!entries.length) return;
+  const sent = await sendSecrets(ctx, entries, env, true);
+  const files = (names: string[]) => [...new Set(entries.filter((e) => names.includes(e.name)).map((e) => e.from))].join(" and ");
   if (sent.refused.length) {
     const one = sent.refused.length === 1;
     throw new Refused(
-      `${sent.refused.map((r) => r.name).join(", ")} could not be saved as ${one ? "a secret" : "secrets"} for ${env} (${sent.refused.map((r) => `${r.name}: ${r.message}`).join("; ")}), so this ${what} did not start. Fix or remove ${one ? "it" : "them"} in .env, then ${RUN} deploy${what === "promote" ? " promote" : ""} again (or add --no-secrets)`,
+      `${sent.refused.map((r) => r.name).join(", ")} could not be saved as ${one ? "a secret" : "secrets"} for ${env} (${sent.refused.map((r) => `${r.name}: ${r.message}`).join("; ")}), so this ${what} did not start. Fix or remove ${one ? "it" : "them"} in ${files(sent.refused.map((r) => r.name))}, then ${RUN} deploy${what === "promote" ? " promote" : ""} again (or add --no-secrets)`,
       "secret_refused",
     );
   }
-  if (sent.saved.length) ctx.say(`Sent ${sent.saved.length} secret${sent.saved.length === 1 ? "" : "s"} from .env to ${env}: ${sent.saved.join(", ")}.`);
+  if (sent.saved.length) ctx.say(`Sent ${sent.saved.length} secret${sent.saved.length === 1 ? "" : "s"} from ${files(sent.saved)} to ${env}: ${sent.saved.join(", ")}.`);
 }
 
 async function promote(ctx: Ctx, withSecrets: boolean, withCli: boolean): Promise<number> {
@@ -599,10 +624,11 @@ async function promote(ctx: Ctx, withSecrets: boolean, withCli: boolean): Promis
     const cli = withCli ? await cliStep(ctx, "production", tmp) : undefined;
     // Production keeps secrets of its own: the .env's go there first, so the promoted version has them.
     if (withSecrets) await secretsFirst(ctx, "production", "promote");
-    const { deploy } = await ctx.api<{ deploy: Deploy }>("POST", "/v1/hosting/promote");
+    const promoted = await ctx.api<{ deploy: Deploy; warnings?: string[] }>("POST", "/v1/hosting/promote");
+    const { deploy } = promoted;
     remember(ctx.dir, "production", deploy.id);
     ctx.say(`Promoting staging's ${deploy.version ?? "live version"} to production (${deploy.id}).`);
-    return await follow(ctx, deploy.id, cli);
+    return await follow(ctx, deploy.id, cli, {}, [...warningsIn(promoted), ...warningsIn(deploy)]);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -749,8 +775,11 @@ async function unsetSecret(ctx: Ctx, name: string | undefined, env: "staging" | 
  */
 async function restart(ctx: Ctx, env: "staging" | "production", extra: Record<string, unknown> = {}): Promise<number> {
   let deploy: Deploy;
+  let warnings: string[];
   try {
-    ({ deploy } = await ctx.api<{ deploy: Deploy }>("POST", "/v1/hosting/restart", { environment: env }));
+    const answer = await ctx.api<{ deploy: Deploy; warnings?: string[] }>("POST", "/v1/hosting/restart", { environment: env });
+    ({ deploy } = answer);
+    warnings = [...warningsIn(answer), ...warningsIn(deploy)];
   } catch (error) {
     const after = `${RUN} deploy${env === "production" ? " promote" : ""}`;
     if (error instanceof Refused && error.missing) {
@@ -767,7 +796,7 @@ async function restart(ctx: Ctx, env: "staging" | "production", extra: Record<st
   }
   remember(ctx.dir, env, deploy.id);
   ctx.say(`Restarting ${env}'s ${deploy.version ?? "live version"} with its secrets as they are now (${deploy.id}).`);
-  return await follow(ctx, deploy.id, undefined, extra);
+  return await follow(ctx, deploy.id, undefined, extra, warnings);
 }
 
 interface Sent {
@@ -792,17 +821,19 @@ function sentHashes(dir: string): Record<string, Record<string, string>> {
 }
 
 /**
- * Every non-empty value in a .env file as a secret, one each, the names only printed; with
- * `onlyChanged`, the ones .flow/secrets.json shows were already sent are left alone. Each one saved
- * is recorded there as a hash.
+ * Every non-empty value given as a secret, one each, the names only printed; with `onlyChanged`, the
+ * ones .flow/secrets.json shows were already sent are left alone. Each one saved is recorded there
+ * as a hash. A value's file decides for a key of the other mode: a live key from .env.staging (flow
+ * lines use put it there) goes to staging with a warning, one from .env is not sent there; a test key
+ * from .env.production goes to production without the warning a .env one gets.
  */
-async function sendSecrets(ctx: Ctx, file: string, env: string, onlyChanged: boolean): Promise<Sent> {
-  const entries = [...parseEnv(readFileSync(file, "utf8"))].filter(([, value]) => value !== "");
+async function sendSecrets(ctx: Ctx, given: EnvEntry[], env: string, onlyChanged: boolean): Promise<Sent> {
+  const entries = given.filter((e) => e.value !== "").map((e): [string, string, string] => [e.name, e.value, e.from]);
   const out: Sent = { saved: [], skipped: [], refused: [], unchanged: [] };
   const all = sentHashes(ctx.dir);
   const scope = `${ctx.keyId}:${env}`;
   const known = { ...(all[scope] ?? {}) };
-  for (const [name, value] of entries) {
+  for (const [name, value, from] of entries) {
     if (CLI_NAMES.has(name)) continue;
     if (HOST_NAMES.test(name)) {
       out.skipped.push({ name, why: "set by Flow" });
@@ -817,13 +848,15 @@ async function sendSecrets(ctx: Ctx, file: string, env: string, onlyChanged: boo
     // A live Flow key is never sent to staging (Flow's hosting refuses it too); a test one sent to
     // production is warned about. FLOW_KEY is exchanged for the environment's own, so it goes to both.
     const keyMode = name === "FLOW_KEY" ? null : /^(fk|flow|otk)_(live|test)_/.exec(value.trim());
-    if (keyMode && keyMode[2] === "live" && env !== "production") {
+    const own = from === `.env.${env}`;
+    if (keyMode && keyMode[2] === "live" && env !== "production" && own) console.error(`  Warning: ${name} is a live key (${keyMode[0]}) from ${from}, so ${env} runs on it as production does: what it sends reaches real people.`);
+    else if (keyMode && keyMode[2] === "live" && env !== "production") {
       const why = `a live key (${keyMode[0]}) goes to production only; ${env} takes a test key (${keyMode[1]}_test_), set with ${RUN} deploy secret ${name} --env ${env}`;
       out.skipped.push({ name, why });
       ctx.say(`  ${name} skipped: ${why}`);
       continue;
     }
-    if (keyMode && keyMode[2] === "test" && env === "production") console.error(`  Warning: ${name} is a test key (${keyMode[0]}) and goes to production as one; production should run on a live key (${keyMode[1]}_live_).`);
+    if (keyMode && keyMode[2] === "test" && env === "production" && !own) console.error(`  Warning: ${name} is a test key (${keyMode[0]}) and goes to production as one; production should run on a live key (${keyMode[1]}_live_).`);
     const hash = secretHash(ctx, env, name, value);
     if (onlyChanged && known[name] === hash) {
       out.unchanged.push(name);
@@ -855,7 +888,8 @@ async function sendSecrets(ctx: Ctx, file: string, env: string, onlyChanged: boo
 /** `flow deploy secrets --from-env`: every non-empty value in a .env file as a secret now. */
 async function secretsFromEnv(ctx: Ctx, file: string, env: string): Promise<number> {
   if (!existsSync(file)) throw new Usage(`${file} is missing.`);
-  const { saved, skipped, refused } = await sendSecrets(ctx, file, env, false);
+  const from = basename(file);
+  const { saved, skipped, refused } = await sendSecrets(ctx, [...parseEnv(readFileSync(file, "utf8"))].map(([name, value]) => ({ name, value, from })), env, false);
   const deployCmd = `${RUN} deploy${env === "production" ? " --env production" : ""}`;
   const neverDeployed = refused.length > 0 && refused.every((r) => /never been deployed/.test(r.message));
   const next = neverDeployed ? `${deployCmd} (it sends the .env's values itself)` : deployCmd;
@@ -876,7 +910,7 @@ async function secretsFromEnv(ctx: Ctx, file: string, env: string): Promise<numb
 }
 
 /** Follows a deploy until it is live, refused or failed, printing each change. */
-async function follow(ctx: Ctx, id: string, cli?: () => Promise<CliOutcome>, extra: Record<string, unknown> = {}): Promise<number> {
+async function follow(ctx: Ctx, id: string, cli?: () => Promise<CliOutcome>, extra: Record<string, unknown> = {}, given: string[] = []): Promise<number> {
   const until = Date.now() + GIVE_UP_MS;
   let last = "";
   for (;;) {
@@ -887,6 +921,9 @@ async function follow(ctx: Ctx, id: string, cli?: () => Promise<CliOutcome>, ext
     }
     if (["live", "refused", "failed", "replaced"].includes(deploy.status)) {
       for (const f of deploy.findings ?? []) ctx.say(`  ${f.level === "error" ? "✗" : "!"} ${f.code}: ${f.message}`);
+      // Hosting's warnings (its answers to start and the deploy itself), each once.
+      const warnings = [...new Set([...given, ...warningsIn(deploy)])];
+      for (const warning of warnings) console.error(`Warning: ${warning}`);
       const live = deploy.status === "live" || deploy.status === "replaced";
       const url = live ? (deploy.url ?? (await address(ctx, deploy.environment))) : null;
       const next = !live
@@ -904,7 +941,7 @@ async function follow(ctx: Ctx, id: string, cli?: () => Promise<CliOutcome>, ext
       const after = live && cli ? await cli() : undefined;
       if (ctx.json) {
         const { id: deployId, environment, status, version, findings, error } = deploy;
-        console.log(JSON.stringify({ ok: live && !after?.failed, ...extra, deploy: { id: deployId, environment, status, version, findings: findings ?? [], error }, url, cli: after?.cli ?? null, next }));
+        console.log(JSON.stringify({ ok: live && !after?.failed, ...extra, deploy: { id: deployId, environment, status, version, findings: findings ?? [], error }, url, cli: after?.cli ?? null, next, warnings }));
       }
       if (live) {
         ctx.say(`Next: ${next}`);

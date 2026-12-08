@@ -112,9 +112,17 @@ before you hand it back; run them yourself, and do not offer them to the owner a
 - `setup --workspace <name|acc_id>` (and `link --workspace`) puts the agent, its cloud and traces keys in
   that observe workspace of yours and keeps its `acc_` id in `.env` as `FLOW_FRAMEWORK_WORKSPACE`, which later
   runs send; another workspace makes those two keys again (403 `not_a_member`, 409 `workspace_ambiguous`: pass the id).
+- `setup` keeps the agent's project (its `agt_` id) in `.env` as `FLOW_FRAMEWORK_PROJECT` and sends it on
+  every later run, so the keys are always that project's. Without one, the project is found by the
+  agent's name; a name two of the owner's projects share is refused (409 `project_ambiguous`, exit 3,
+  each one's `id`, `name` and `workspace` in `error.matches`): show them to the owner and run
+  `projects use <id>` with the one they pick. See [Projects and lines](#projects-and-lines).
 - `status` reports `FLOW_KEY` and the model key (never their values; `flow_key.set` in `--json`; with
   `FLOW_KEY` the model's key, the credit left from Flow, `model_key.flow_credit`; a key Flow does not
-  know gets `setup --rotate key`), the workspace (`FLOW_FRAMEWORK_WORKSPACE`, else `personal`), the sign-in, each channel's sender in `.env`
+  know gets `setup --rotate key`), the project (`project`: `FLOW_FRAMEWORK_PROJECT` with its name and
+  workspace when signed in, else null), the workspace (`FLOW_FRAMEWORK_WORKSPACE`, else `personal`), the sign-in, each channel's sender in `.env`,
+  the lines each environment's file sets (`environments.local|staging|production`: `file`, `exists`,
+  `senders`, `messaging_key` `live|test|set|null`, never a value)
   and, signed in, which channels are open now with their trial counts. It writes nothing.
 - `chat` builds the agent from `src/agent.ts` and writes as its first test person. Each reply is
   printed (`agent: ...`) once the turn is over; `--json` gives one JSON line per thing it sends.
@@ -243,19 +251,56 @@ the hint and the plans link rather than retrying. Test keys keep working meanwhi
   with `FLOW_FRAMEWORK_LOGIN_URL` naming another server, commands stop with `signed_in_elsewhere`.
 - CI never signs in: `npx @flow-engineer/flow setup --ci` says how to give it the test cloud key.
 - `setup`'s Flow key is a test key (`flow_test_`), which reads staging. To read production and
-  Insights, the workspace's owner runs `npx @flow-engineer/flow setup --live` once (0.16.0 on): it
-  writes `FLOW_LIVE_KEY`, de-identified unless `--content`, for 30 days, ending after 7 days
-  unused, and messaging no customer and deploying nothing live. `flow keys` lists this folder's
+  Insights, run `npx @flow-engineer/flow setup --live` once (0.16.0 on; any member of the workspace,
+  where an older flow.engineer answers `owner_only` to a member): it writes `FLOW_LIVE_KEY`, de-identified unless `--content`, for 30 days,
+  ending after 7 days unused, and messaging no customer and deploying nothing live. A member's key
+  reads production as the owner's does (`--json`: `"read": true`). Only an older flow.engineer
+  answers a member's key without `read` (`"read": false`): the CLI then says reading production
+  needs the owner's grant, and its `next` is `flow keys grant read` (the owner approves). `flow keys` lists this folder's
   agent's live keys (`--all` every agent's on the account, `--agent <name>` one agent's), `flow keys show <kid>` one key's checklist, `flow keys revoke <kid>` ends one, and
   `flow keys grant <name>` asks for more by tier ([Read production with a live
   key](https://flow.engineer/docs/hosting#read-production-with-a-live-key)).
 
-## Projects
+## Projects and lines
 
 ```sh
-npx @flow-engineer/flow projects list --json                       # every project in your workspaces: id, name, workspace, created_at, owner
+npx @flow-engineer/flow projects list --json                       # every project in your workspaces: id, name, workspace, created_at, owner (lines, when flow.engineer lists them)
+npx @flow-engineer/flow projects use <id> --json                   # put this folder's agent on that project (setup --project <id>)
+npx @flow-engineer/flow lines list --json                          # the project's lines: Flow's shared ones, its own lines and pools
+npx @flow-engineer/flow lines use <line> --env local --json        # snd_..., lpl_..., a phone number, or shared; --env local|staging|production
+npx @flow-engineer/flow projects create <name> [--workspace <name|acc_id>] --json   # a new project; prints its id
 npx @flow-engineer/flow projects delete <name|id> --yes --json     # only when the owner has said to delete that project
 ```
+
+To attach a folder to an existing project (one made in the dashboard too): `projects list`, then
+`projects use <id>`, then `lines list`, then `lines use <line>` per environment. `projects use <id>`
+is `setup --project <id>`: same output, `--json` document and exit codes. It writes
+`FLOW_FRAMEWORK_PROJECT=<id>` and that project's keys into `.env`; a folder that was on another
+project gets the new project's keys in place of the old ones (its own provider model key stays),
+and `warnings` say what is still the old project's (`.env.staging`, `.env.production`,
+`FLOW_LIVE_KEY`). Errors: 404 `project_not_found`, 403 `not_a_member` (both exit 3, `next`:
+`projects list`); an older flow.engineer that cannot set up by id is `project_unsupported` and
+writes nothing.
+
+Lines are chosen per environment, each in its own file: `local` is `.env` (what `npm start`
+reads), `staging` is `.env.staging`, `production` is `.env.production` (`deploy` reads `.env`,
+then that file over it). `lines use` writes the line's sender (its `sender_env`, such as
+`FLOW_MESSAGING_IMESSAGE_SENDER`) and the Messaging key it needs as `FLOW_MESSAGING_KEY`: an own
+line or pool takes a live key (`fk_live_`) made for the project; `shared` takes a test key
+(`fk_test_`), the one `.env` has if any. It replaces what that file had and says so (a key only by
+its prefix and last 4, never its value); senders the new key cannot send from are taken out
+(`removed`). A file it makes is 0600 and added to `.gitignore`. Two environments on keys of the
+same mode run on one Messaging app and mode: only the environment started most recently receives
+messages, and the other stops until it is restarted; while `npm start` runs, it and the deployed
+agent compete for messages. That is allowed, with a warning in `warnings` (`lines use shared --env
+staging` keeps staging apart from a production on an own line). A project with no Messaging app yet
+answers `messaging_app: false` and no lines: `lines use shared` (or `setup`) makes the app, and
+`lines use` lists the lines again after making the key. `lines use --json`: `environment`, `file`, `lines`, `key` (`kind`, `mode`, `minted`,
+`value` masked), `env_written`, `removed`, `gitignore`, `warnings`, `next`. `lines list --json`:
+`project`, `messaging_app`, `lines` (`id`, `channel`, `kind` `shared|own|pool`, `mode` `test|live`
+(the key that reaches it), `address`, `display_name`, `status`, `can_initiate`, `sender_env`, and
+`used_in`, the environments whose file names it), `warnings` and `next`.
+With no `FLOW_FRAMEWORK_PROJECT` in `.env`, `lines` stops with `no_project` (`next`: `setup`).
 
 `list` takes `--workspace <acc_id>` to keep to one workspace; `owner` says whether this account
 may delete the project (only the organization's owner can). `delete` matches a name exactly
@@ -264,10 +309,11 @@ workspace in `matches`: pass the id). A deleted project's keys stop working at o
 `restore_until` (30 days). In a terminal it asks for the name to be typed; without one it needs
 `--yes`. Never pass `--yes` without the owner's word for that project.
 
-Exit codes: 0 done; 1 usage, not signed in (`not_signed_in`: run `next`), no such project
-(`not_found`), `ambiguous_name`, or not confirmed (`confirm_needed`, `not_confirmed`); 2
-flow.engineer could not be reached or could not reach its projects (try again); 3 refused:
-`owner_only`, or the sign-in ended (`signed_out`: run `next`).
+Exit codes: 0 done; 1 usage, not signed in (`not_signed_in`: run `next`), no such project or line
+(`not_found`), `ambiguous_name`, `ambiguous_line`, `no_project`, or not confirmed (`confirm_needed`,
+`not_confirmed`); 2 flow.engineer could not be reached or could not reach its projects (try again);
+3 refused: `owner_only`, the sign-in ended (`signed_out`: run `next`), or an older flow.engineer
+(`make_projects_unsupported`, `list_lines_unsupported`).
 
 ## Videos people send
 
@@ -480,12 +526,18 @@ npx @flow-engineer/flow deploy secrets --from-env [<file>] [--env staging|produc
 - `deploy` first sends each non-empty value in the agent's `.env` as a secret for that
   environment, before the service starts, so the first live version has its keys: never the CI
   key, the cloud's address, what `setup` and `link` write for the CLI alone
-  (`FLOW_FRAMEWORK_JOIN_CODE`, `FLOW_FRAMEWORK_TRY_URL`, `FLOW_FRAMEWORK_WORKSPACE`) or a name Flow
+  (`FLOW_FRAMEWORK_JOIN_CODE`, `FLOW_FRAMEWORK_TRY_URL`, `FLOW_FRAMEWORK_WORKSPACE`,
+  `FLOW_FRAMEWORK_PROJECT`) or a name Flow
   sets itself (`FLOW_FRAMEWORK_TRACES_*`, `FLOW_STORE_*`, `PORT`, ...). The
   `FLOW_MESSAGING_<CHANNEL>_SENDER` ids are sent: the hosted agent starts conversations from them.
-  A live Flow key (`fk_live_`, `flow_live_`, `otk_live_`) is never sent to staging: it is skipped
-  with why (naming only its prefix), staging keeps the value it has, and Flow's hosting refuses it
-  too. A test key sent to production goes, with a warning. `FLOW_KEY` goes to both: the host
+  `deploy --env staging` reads `.env.staging` over `.env`, and `deploy --env production` (and
+  `promote`) `.env.production`: `lines use --env staging|production` writes those.
+  A live Flow key (`fk_live_`, `flow_live_`, `otk_live_`) from `.env` is never sent to staging: it is skipped
+  with why (naming only its prefix), staging keeps the value it has; one from `.env.staging` is
+  sent, with a warning (an own line chosen for staging). A test key sent to production from `.env`
+  goes, with a warning; from `.env.production` (Flow's shared lines chosen there) without one.
+  Hosting's `warnings` (such as one Messaging line in both environments) are printed on stderr and
+  are the deploy answer's `warnings` in `--json`. `FLOW_KEY` goes to both: the host
   exchanges it for the environment's own runtime key.
   An earlier deploy may have sent those three CLI names; they are harmless, and
   `npx @flow-engineer/flow deploy secret --unset FLOW_FRAMEWORK_JOIN_CODE --env staging` removes one.
@@ -622,7 +674,7 @@ Run each answer's `next`. Promote, or deploy to production, only when the owner 
 - **Which key.** `conversations`, `issues` and `templates` read with `FLOW_KEY`: `flow setup` makes a
   `flow_test_` key, which reads staging. Production reads (`conversations --env production`,
   `insights`, and `conversations show` of a production conversation) use `FLOW_LIVE_KEY` when it is
-  set, else `FLOW_KEY`: the workspace's owner makes it with `flow setup --live`, for 30 days and
+  set, else `FLOW_KEY`: any member makes it with `flow setup --live`, for 30 days and
   de-identified text by default ([the key table and its limits](https://flow.engineer/docs/hosting#read-production-with-a-live-key)).
   It messages no customer and deploys nothing live: ask for more with `flow keys grant <name>`, by
   tier. Fine by default (de-identified reads, Insights, tests, traces, the model): granted at once.
@@ -673,8 +725,8 @@ MCP on stdio on `@modelcontextprotocol/server`, which comes with Flow Framework:
   person signed in with `flow mcp login --server <url>` (`FLOW_MCP_TOKEN` in CI); their output is
   the same (0.16.1 on).
 - `FLOW_KEY`: a `flow_test_` key, the one `flow setup` writes, reads staging only. Production, and
-  Insights (closed production conversations only), read with `FLOW_LIVE_KEY` when it is set: the
-  workspace's owner makes it with `npx @flow-engineer/flow setup --live`
+  Insights (closed production conversations only), read with `FLOW_LIVE_KEY` when it is set: any
+  member of the workspace makes it with `npx @flow-engineer/flow setup --live`
   ([its limits](https://flow.engineer/docs/hosting#read-production-with-a-live-key)). The tool descriptions repeat its three
   tiers in the CLI's words, so a coding agent asks for a `flow keys grant` only as its tier allows.
   Each result carries `text_mode`

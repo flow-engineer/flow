@@ -27,7 +27,7 @@ interface Call {
 const NOW = Date.parse("2026-10-20T11:00:00Z");
 
 /** A fake cloud: the routes `flow deploy` calls, a deploy that builds once then ends as `ending`. */
-async function cloud(options: { ending?: "live" | "refused"; address?: boolean; refuseSecret?: string; list?: boolean; logs?: boolean | "unfiltered"; neverDeployed?: boolean; framework?: string; traceText?: { on: boolean; source: "flow" | "owner" }; restart?: "ok" | "nothing"; unset?: boolean; health?: boolean; limitOnce?: boolean } = {}) {
+async function cloud(options: { ending?: "live" | "refused"; address?: boolean; refuseSecret?: string; list?: boolean; logs?: boolean | "unfiltered"; neverDeployed?: boolean; framework?: string; traceText?: { on: boolean; source: "flow" | "owner" }; restart?: "ok" | "nothing"; unset?: boolean; health?: boolean; limitOnce?: boolean; warnings?: string[] } = {}) {
   const calls: Call[] = [];
   let looks = 0;
   const server = createServer(async (req, res) => {
@@ -45,7 +45,7 @@ async function cloud(options: { ending?: "live" | "refused"; address?: boolean; 
     if (req.method === "GET" && path === "/v1/hosting/framework" && options.framework) return send(200, { framework: { version: options.framework } });
     if (req.method === "POST" && path === "/v1/hosting/deploys") return send(201, { deploy: deploy("uploading"), upload_url: `${url}/upload/hdp_1` });
     if (req.method === "PUT" && path === "/upload/hdp_1") return send(200, {});
-    if (req.method === "POST" && path === "/v1/hosting/deploys/hdp_1/start") return send(200, { deploy: deploy("building") });
+    if (req.method === "POST" && path === "/v1/hosting/deploys/hdp_1/start") return send(200, { deploy: deploy("building"), ...(options.warnings ? { warnings: options.warnings } : {}) });
     if (req.method === "GET" && path === "/v1/hosting/deploys/hdp_1") return send(200, { deploy: deploy(looks++ === 0 ? "building" : (options.ending ?? "live")) });
     if (req.method === "POST" && path === "/v1/hosting/promote") return send(201, { deploy: deploy("building") });
     if (req.method === "POST" && path === "/v1/hosting/restart" && options.restart === "ok") return send(202, { deploy: { ...deploy("building"), source: "restart" } });
@@ -747,4 +747,35 @@ test("logs --grep finds text in any field of a JSON line, and JSON as printed is
       assert.equal(host.asked[0]!.get("grep"), grep.includes('"') ? null : grep, "JSON as printed is not sent");
     }
   } finally { host.close(); }
+});
+
+test("deploy --env staging sends .env with .env.staging over it: a live key from .env.staging goes with a warning, one only in .env stays home; production takes .env.production's test key without the test-key warning", async () => {
+  const fake = await cloud();
+  const dir = agentFolder("FLOW_FRAMEWORK_CLOUD_KEY=oci_key\nFLOW_FRAMEWORK_PROJECT=agt_01JABCDEFGHJKMNPQRSTVWXYZ0\nFLOW_MESSAGING_KEY=fk_test_localvalue\nFLOW_MESSAGING_IMESSAGE_SENDER=snd_shared\nOBSERVE_KEY=otk_live_localonly\nOPENAI_API_KEY=sk-1\n");
+  writeFileSync(join(dir, ".env.staging"), "FLOW_MESSAGING_KEY=fk_live_stagingvalue\nFLOW_MESSAGING_IMESSAGE_SENDER=snd_own\n");
+  writeFileSync(join(dir, ".env.production"), "FLOW_MESSAGING_KEY=fk_test_prodvalue\n");
+  const staging = await run(["--dir", dir, "--version", "v1"], { FLOW_FRAMEWORK_CLOUD: fake.url });
+  assert.equal(staging.code, 0, staging.printed);
+  const sent = (env: string) => fake.calls.filter((c) => c.method === "PUT" && c.path.startsWith("/v1/hosting/secrets/") && c.body!.environment === env).map((c) => [c.path.split("/").at(-1), c.body!.value]);
+  assert.deepEqual(sent("staging"), [["FLOW_MESSAGING_KEY", "fk_live_stagingvalue"], ["FLOW_MESSAGING_IMESSAGE_SENDER", "snd_own"], ["OPENAI_API_KEY", "sk-1"]], "FLOW_FRAMEWORK_PROJECT stays home, as the CLI's own setting");
+  assert.match(staging.printed, /Warning: FLOW_MESSAGING_KEY is a live key \(fk_live_\) from \.env\.staging, so staging runs on it as production does/);
+  assert.match(staging.printed, /OBSERVE_KEY skipped: a live key \(otk_live_\) goes to production only/);
+  assert.match(staging.printed, /Sent 3 secrets from \.env\.staging and \.env to staging: FLOW_MESSAGING_KEY, FLOW_MESSAGING_IMESSAGE_SENDER, OPENAI_API_KEY\./);
+
+  const production = await run(["--dir", dir, "--version", "v1", "--env", "production"], { FLOW_FRAMEWORK_CLOUD: fake.url });
+  assert.equal(production.code, 0, production.printed);
+  assert.deepEqual(sent("production").map(([n, v]) => `${n}=${v}`), ["FLOW_MESSAGING_KEY=fk_test_prodvalue", "FLOW_MESSAGING_IMESSAGE_SENDER=snd_shared", "OBSERVE_KEY=otk_live_localonly", "OPENAI_API_KEY=sk-1"]);
+  assert.doesNotMatch(production.printed, /FLOW_MESSAGING_KEY is a test key/, "a test key chosen in .env.production (Flow's shared lines) is meant");
+  for (const r of [staging, production]) assert.ok(!r.printed.includes("stagingvalue") && !r.printed.includes("prodvalue"), "no value is printed");
+});
+
+test("hosting's warnings in the deploy's answer are printed and are --json's warnings", async () => {
+  const fake = await cloud({ warnings: ["FLOW_MESSAGING_KEY is the same Flow Messaging app and mode as production's: only the environment started most recently receives messages."] });
+  const dir = agentFolder("FLOW_FRAMEWORK_CLOUD_KEY=oci_key\n");
+  const { code, stdout, printed } = await run(["--dir", dir, "--no-secrets", "--json"], { FLOW_FRAMEWORK_CLOUD: fake.url });
+  assert.equal(code, 0, printed);
+  assert.deepEqual(JSON.parse(stdout).warnings, ["FLOW_MESSAGING_KEY is the same Flow Messaging app and mode as production's: only the environment started most recently receives messages."]);
+  assert.match(printed, /^Warning: FLOW_MESSAGING_KEY is the same Flow Messaging app and mode as production's/m);
+  const quiet = await run(["--dir", agentFolder("FLOW_FRAMEWORK_CLOUD_KEY=oci_key\n"), "--no-secrets", "--json"], { FLOW_FRAMEWORK_CLOUD: (await cloud()).url });
+  assert.deepEqual(JSON.parse(quiet.stdout).warnings, []);
 });

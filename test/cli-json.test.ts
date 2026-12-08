@@ -120,6 +120,10 @@ test("every --json failure prints exactly one JSON document on stdout, { ok: fal
       { args: ["keys", "revoke", "abcdefghij", "--json"], dir: keyed, exit: 1, code: "not_signed_in" },
       { args: ["projects", "list", "--bogus", "--json"], dir: keyed, exit: 1, code: "usage" },
       { args: ["projects", "delete", "x", "--json"], dir: keyed, exit: 1, code: "not_signed_in" },
+      { args: ["projects", "create", "x", "--json"], dir: keyed, exit: 1, code: "not_signed_in" },
+      { args: ["projects", "use", "agt_01JBBBBBBBBBBBBBBBBBBBBBBB", "--json"], dir: keyed, exit: 1, code: "not_signed_in" },
+      { args: ["lines", "list", "--json"], dir: keyed, exit: 1, code: "no_project" },
+      { args: ["lines", "use", "shared", "--env", "qa", "--json"], dir: keyed, exit: 1, code: "usage" },
       { args: ["issues", "test-case", "--json"], dir: keyed, exit: 2, code: "usage" },
       { args: ["insights", "show", "--json"], dir: keyed, exit: 2, code: "usage" },
     ];

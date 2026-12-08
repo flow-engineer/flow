@@ -45,6 +45,12 @@ https://console.anthropic.com/settings/keys, or `GEMINI_API_KEY` at https://aist
 The first one with a value is used, and `MODEL` sets the model id. Then `npm start`
 opens the playground; `npm run typecheck` checks the types.
 
+To work on a project the owner already has (made in the dashboard, or by another folder), attach
+the folder to it instead of letting `setup` find one by name: `npx @flow-engineer/flow projects list`,
+then `projects use <id>` (it writes `FLOW_FRAMEWORK_PROJECT` and that project's keys into `.env`), then
+`lines list` and `lines use <line> --env local|staging|production` for the lines each environment
+uses. The skill `flow-framework-build-agent` ("Put it on a phone") has the details.
+
 Inside a clone of Flow Framework itself, `npm run new -- <name>` copies the café to `agents/<name>/`
 instead (git-ignored, so it never collides with a pull). Its imports of `../../../src/` and
 `../../../simulators/src/` stay as they are, so changes to Flow Framework show at once; the key goes in
