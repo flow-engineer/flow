@@ -283,7 +283,7 @@ export function asStop(error: unknown): Stop {
     // A name two projects share (setup with ambiguous "refuse"): each one's id, name and workspace.
     else if (error.code === "project_ambiguous" && Array.isArray(error.fields.matches)) {
       const matches = (error.fields.matches as ProjectRef[]).filter((m) => m && typeof m.id === "string");
-      stop = new Stop(error.code, [`${error.message} Pass the one you mean by its id:`, ...matches.map(matchLine)].join("\n"), error.next ?? `${RUN} projects use <id>`, EXIT.refused);
+      stop = new Stop(error.code, [error.message, ...matches.map(matchLine)].join("\n"), error.next ?? `${RUN} projects use <id>`, EXIT.refused);
       stop.extra = { matches };
     }
     // Status 0: refused here, before any request (an http login URL).

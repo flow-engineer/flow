@@ -1569,7 +1569,7 @@ test("a name two projects share (409 project_ambiguous) prints each one's id, na
     { id: PROJECT_B, name: "cafe", workspace: { id: "acc_home1", name: "Home" }, created_at: "2026-11-01T09:00:00Z" },
   ];
   const next = "npx @flow-engineer/flow projects use <id>";
-  const flow = await flowServer([], 200, { setupError: { status: 409, body: { error: "project_ambiguous", error_description: "2 of your projects are named cafe.", next, matches } } });
+  const flow = await flowServer([], 200, { setupError: { status: 409, body: { error: "project_ambiguous", error_description: "2 projects have that name; pick one by its id", next, matches } } });
   t.after(flow.close);
   const cwd = agentDir();
   const json = await run(["setup", "--json"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
@@ -1579,7 +1579,7 @@ test("a name two projects share (409 project_ambiguous) prints each one's id, na
   assert.equal(json.lines.at(-1)!.next, next);
   const human = await run(["setup"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
   assert.equal(human.err, [
-    "/cli/setup answered 409 project_ambiguous: 2 of your projects are named cafe. Pass the one you mean by its id:",
+    "/cli/setup answered 409 project_ambiguous: 2 projects have that name; pick one by its id.",
     `  ${PROJECT_A}  cafe  (Team, acc_team1)`,
     `  ${PROJECT_B}  cafe  (Home, acc_home1)`,
     `Next: ${next}`,
