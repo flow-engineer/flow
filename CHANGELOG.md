@@ -2,7 +2,7 @@
 
 Every release's changes, and a **Migration notes** section for each ([docs/releasing.md](docs/releasing.md)).
 
-## Unreleased
+## 0.22.0 (12 Dec 2026)
 
 ### Fixed
 
@@ -57,9 +57,12 @@ Every release's changes, and a **Migration notes** section for each ([docs/relea
 
 ### Migration notes
 
-None. A CLI file that sets `update.command` keeps it on Windows too. Every setup now sends `ambiguous: "refuse"`:
-a folder with no `FLOW_FRAMEWORK_PROJECT` whose package name two of your projects share gets `project_ambiguous`
-(exit 3) where an older CLI picked the oldest; run `flow projects use <id>` once. Against an older flow.engineer,
+- **A package name two of your projects share stops `setup`.** Every setup now sends `ambiguous: "refuse"`: a
+  folder with no `FLOW_FRAMEWORK_PROJECT` whose package name two of your projects share gets `project_ambiguous`
+  (exit 3, the matches listed) where an older CLI picked the oldest. To move: run `flow projects use <id>` once;
+  the id is kept in `.env` and every later setup uses it.
+
+Nothing else breaks. A CLI file that sets `update.command` keeps it on Windows too. Against an older flow.engineer,
 setup, link and status work as before and write no `FLOW_FRAMEWORK_PROJECT`.
 
 ## 0.21.1 (26 Nov 2026)
