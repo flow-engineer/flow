@@ -38,7 +38,7 @@ const WHAT = [
 /** What a host is told on connecting, in an agent's folder: what the server is for, and which tool answers what. */
 export const INSTRUCTIONS = [
   ...WHAT,
-  "Conversations, issues and templates read FLOW_KEY (a flow_test_ key reads staging only). Production reads (environment production, Insights) read the live Flow key FLOW_LIVE_KEY when it is set, else FLOW_KEY; without one, ask the developer to run `npx @flow-engineer/flow setup --live` (the workspace's owner), which writes it with text de-identified by default. Every result says its text_mode (raw, deidentified or withheld). Logs and deploys read the CI key FLOW_FRAMEWORK_CLOUD_KEY (oci_), both environments.",
+  "Conversations, issues and templates read FLOW_KEY (a flow_test_ key reads staging only). Production reads (environment production, Insights) read the live Flow key FLOW_LIVE_KEY when it is set, else FLOW_KEY; without one, ask the developer to run `npx @flow-engineer/flow setup --live` (any member of the workspace), which writes it with text de-identified by default. Every result says its text_mode (raw, deidentified or withheld). Logs and deploys read the CI key FLOW_FRAMEWORK_CLOUD_KEY (oci_), both environments.",
   `What the live key may do, by tier (\`npx @flow-engineer/flow keys show <kid>\` lists it, \`keys grant <name>\` adds one): ${KEY_TIERS}`,
 ].join("\n");
 

@@ -469,6 +469,29 @@ fix (`warnings` in `--json`): pass it on to the owner. `login`, `setup` and `lin
 When the owner names a team's observe workspace, pass `--workspace <name|acc_id>` to `setup` or `link`
 once: its `acc_` id is kept in `.env` (`FLOW_FRAMEWORK_WORKSPACE`) for later runs, and `status` shows it.
 
+`setup` keeps the agent's project in `.env` as `FLOW_FRAMEWORK_PROJECT` (its `agt_` id) and sends it
+on every run. To put the folder on a project that already exists (one made in the dashboard, or with
+its own lines), and to choose its lines:
+
+```sh
+npx @flow-engineer/flow projects list --json                 # the owner's projects: id, name, workspace
+npx @flow-engineer/flow projects use <id> --json             # this folder's agent on that project: its keys into .env
+npx @flow-engineer/flow lines list --json                    # its lines: Flow's shared ones, its own lines and pools
+npx @flow-engineer/flow lines use <line> --env local --json  # snd_..., lpl_..., a phone number, or shared; also --env staging|production
+```
+
+Ask the owner which project and which line before `projects use` and `lines use`. A name two of the
+owner's projects share stops `setup` with `project_ambiguous` and the matches: show them and run
+`projects use <id>` with the one picked. Each environment has its own file: `.env` (local, `npm
+start`), `.env.staging` and `.env.production` (`deploy` reads `.env`, then that one over it).
+`lines use` writes the line's sender and the Messaging key it needs there (an own line or pool a live
+key, `shared` a test key), never printing the key, and adds a new file to `.gitignore`. Two
+environments on keys of the same mode share one Messaging app and mode: only the one started most
+recently receives messages, the other stops until restarted (while `npm start` runs, it and the
+deployed agent compete). `lines use` warns about it: tell the owner (`lines use shared --env staging`
+keeps staging apart from a production on the project's own line). A project with no Messaging app
+yet lists no lines (`messaging_app: false`): `lines use shared` makes the app first. Restart `npm start` after `lines use --env local`; deploy after staging or production.
+
 In `src/main.ts`, put `fm.telegram()` from `@flow-engineer/flow/flow-messaging` in the agent's
 channels and call `fm.start(agent, { cursorFile: ".flow/flow-messaging-cursor" })`: with no webhook
 secret it opens Flow Messaging's event stream, an outbound connection, so the laptop needs no public
@@ -551,8 +574,9 @@ Flow Insights reads what the people did, not single replies: in the hosted agent
 production conversations (quiet 24 h, on a live key; test keys, `flow chat`, the playground and
 `flow test` are never graded) it finds where they gave up, asked again or got annoyed, by topic.
 It reads with the agent's live Flow key, `FLOW_LIVE_KEY` (else a `flow_live_` `FLOW_KEY`); with only
-the test key `flow setup` writes it says so: ask the workspace's owner to run
-`npx @flow-engineer/flow setup --live` rather than changing anything. Text then reads de-identified
+the test key `flow setup` writes it says so: ask the owner to run (or let you run)
+`npx @flow-engineer/flow setup --live` rather than changing anything; any member of the workspace
+can, and the key reads production whoever made it. Text then reads de-identified
 (the `Text:` line, `text_mode` in `--json`). To work a finding through:
 
 1. `flow insights` lists the open findings, ranked, each with its count and the window before's

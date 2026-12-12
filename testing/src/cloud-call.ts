@@ -167,8 +167,8 @@ export const GET_KEY = `${RUN} setup writes both into .env (FLOW_KEY as a flow_t
 /** The command that makes the live Flow key, which production reads use. */
 export const SETUP_LIVE = `${RUN} setup --live`;
 
-/** Where to get a live key: the workspace's owner runs it. */
-const GET_LIVE_KEY = `${SETUP_LIVE} writes FLOW_LIVE_KEY into .env (the workspace's owner runs it; a health workspace gets none)`;
+/** Where to get a live key: any member of the workspace runs it. */
+const GET_LIVE_KEY = `${SETUP_LIVE} writes FLOW_LIVE_KEY into .env (any member of the workspace runs it; a health workspace gets none)`;
 
 /**
  * The lines that follow a refused key (401, 403, bad_key, scope): which key `command` reads, where it
@@ -248,7 +248,7 @@ export const KEYS_HELP = `Keys (the environment wins over the agent's .env; erro
                             conversations --env production, flow conversations show of a
                             production one, flow insights) use it whenever it is set, with text
                             de-identified unless made with --content; ${SETUP_LIVE} makes it
-                            (the workspace's owner), for 30 days, ending after 7 unused. It
+                            (any member of the workspace), for 30 days, ending after 7 unused. It
                             reads, runs tests, writes traces and uses the model; it messages
                             customers or deploys live only after ${RUN} keys grant send|deploy
                             and the owner's one click

@@ -1,0 +1,4 @@
+# Test fixtures that look like keys (fake values, never real): gitleaks fingerprints from `gitleaks detect`.
+0ed8939b2bc103f279db64e9d457a41ced47835a:test/account.test.ts:generic-api-key:1658
+50e2ac4cf38577e4cbf4a63a2a9d37c0ba56be05:test/account.test.ts:generic-api-key:338
+50e2ac4cf38577e4cbf4a63a2a9d37c0ba56be05:test/account.test.ts:generic-api-key:344

@@ -293,7 +293,7 @@ test("setup merges the keys into .env, keeps the owner's lines and values, print
   const env = { FLOW_FRAMEWORK_TOKEN: TOKEN };
   const first = await run(["setup", "--json"], { url: flow.url, config, cwd, env });
   assert.equal(first.code, 0, first.err);
-  assert.deepEqual(setupCall(flow).body, { name: "cafe", hostname: setupCall(flow).body.hostname, channels: ["telegram", "whatsapp", "imessage"], have: ["FLOW_MESSAGING_TELEGRAM_SENDER", "OPENROUTER_API_KEY"] });
+  assert.deepEqual(setupCall(flow).body, { name: "cafe", hostname: setupCall(flow).body.hostname, channels: ["telegram", "whatsapp", "imessage"], have: ["FLOW_MESSAGING_TELEGRAM_SENDER", "OPENROUTER_API_KEY"], ambiguous: "refuse" });
   const dotenv = readFileSync(join(cwd, ".env"), "utf8");
   assert.equal(dotenv, `OPENROUTER_API_KEY=sk-mine\nFLOW_MESSAGING_TELEGRAM_SENDER=snd_mine\nFLOW_FRAMEWORK_CLOUD_KEY=${KEYS.cloud_key}\nFLOW_FRAMEWORK_TRACES_KEY=${KEYS.traces_key}\n${CONTENT_LINES}FLOW_MESSAGING_KEY=${KEYS.messaging_key}\nFLOW_FRAMEWORK_JOIN_CODE=brave-otter-1\nFLOW_FRAMEWORK_TRY_URL=${flow.url}/try/brave-otter-1?c=telegram\n`);
   assert.deepEqual(first.lines[0]!.env_written[".env"], [
@@ -1310,6 +1310,7 @@ test("setup --live asks for the live key only, writes FLOW_LIVE_KEY over an olde
   assert.deepEqual(json.lines[0]!.advisory, ADVISORY);
   assert.deepEqual(json.lines[0]!.stopped, []);
   assert.equal(json.lines[0]!.text_mode, "deidentified");
+  assert.equal(json.lines[0]!.read, true, "a key with read, whoever made it");
   assert.equal(json.lines[0]!.revoke, "npx @flow-engineer/flow keys revoke FAKElive00");
   for (const r of [human, json]) assert.ok(!r.out.includes("0000FAKE0000live") && !r.err.includes("0000FAKE0000live"), "the key is never printed");
 });
@@ -1530,4 +1531,146 @@ test("a grant flow.engineer refuses (409 not_for_this_key: a live key not made b
   assert.equal(result.code, 3);
   assert.deepEqual(result.lines, [{ ok: false, error: { code: "not_for_this_key", message: "/cli/keys/grant answered 409 not_for_this_key: Only a live key made by flow setup --live takes grants.", next: "npx @flow-engineer/flow setup --live" }, next: "npx @flow-engineer/flow setup --live" }]);
   assert.match(result.err, /Only a live key made by flow setup --live takes grants\. Next: npx @flow-engineer\/flow setup --live/);
+});
+
+const PROJECT_A = "agt_01JAAAAAAAAAAAAAAAAAAAAAAA";
+const PROJECT_B = "agt_01JBBBBBBBBBBBBBBBBBBBBBBB";
+/** setup's answer from a flow.engineer that names the project: B, in Team. */
+const ON_B = { project: { id: PROJECT_B, name: "cafe", workspace: { id: "acc_team1", name: "Team" } } };
+
+test("setup asks never to guess a shared name, writes FLOW_FRAMEWORK_PROJECT from the answer and names the project, then sends it back; an older server's answer (no project) writes none, as before", async (t) => {
+  const flow = await flowServer([], 200, { setup: ON_B });
+  t.after(flow.close);
+  const env = { FLOW_FRAMEWORK_TOKEN: TOKEN };
+  const cwd = agentDir();
+  const first = await run(["setup", "--json"], { url: flow.url, config: temp(), cwd, env });
+  assert.equal(first.code, 0, first.err);
+  assert.equal(setupCall(flow).body.ambiguous, "refuse");
+  assert.ok(!("project" in setupCall(flow).body), "no project yet: found by name");
+  assert.match(readFileSync(join(cwd, ".env"), "utf8"), new RegExp(`^FLOW_FRAMEWORK_PROJECT=${PROJECT_B}$`, "m"));
+  assert.deepEqual(first.lines[0]!.project, ON_B.project);
+  const again = await run(["setup"], { url: flow.url, config: temp(), cwd, env });
+  assert.equal(again.code, 0, again.err);
+  assert.equal(setupCall(flow).body.project, PROJECT_B, "the kept project is sent");
+  assert.match(again.out, new RegExp(`^Project: cafe \\(${PROJECT_B}\\) in Team \\(acc_team1\\)$`, "m"));
+
+  const older = await flowServer();
+  t.after(older.close);
+  const plain = agentDir();
+  const old = await run(["setup", "--json"], { url: older.url, config: temp(), cwd: plain, env });
+  assert.equal(old.code, 0, old.err);
+  assert.equal(old.lines[0]!.project, null);
+  assert.doesNotMatch(readFileSync(join(plain, ".env"), "utf8"), /FLOW_FRAMEWORK_PROJECT/);
+});
+
+test("a name two projects share (409 project_ambiguous) prints each one's id, name and workspace and the next step, writes nothing, and --json passes the matches through", async (t) => {
+  const matches = [
+    { id: PROJECT_A, name: "cafe", workspace: { id: "acc_team1", name: "Team" }, created_at: "2026-10-01T09:00:00Z" },
+    { id: PROJECT_B, name: "cafe", workspace: { id: "acc_home1", name: "Home" }, created_at: "2026-11-01T09:00:00Z" },
+  ];
+  const next = "npx @flow-engineer/flow projects use <id>";
+  const flow = await flowServer([], 200, { setupError: { status: 409, body: { error: "project_ambiguous", error_description: "2 projects have that name; pick one by its id", next, matches } } });
+  t.after(flow.close);
+  const cwd = agentDir();
+  const json = await run(["setup", "--json"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
+  assert.equal(json.code, 3);
+  assert.equal(json.lines.at(-1)!.error.code, "project_ambiguous");
+  assert.deepEqual(json.lines.at(-1)!.error.matches, matches);
+  assert.equal(json.lines.at(-1)!.next, next);
+  const human = await run(["setup"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
+  assert.equal(human.err, [
+    "/cli/setup answered 409 project_ambiguous: 2 projects have that name; pick one by its id.",
+    `  ${PROJECT_A}  cafe  (Team, acc_team1)`,
+    `  ${PROJECT_B}  cafe  (Home, acc_home1)`,
+    `Next: ${next}`,
+    "",
+  ].join("\n"));
+  assert.ok(!existsSync(join(cwd, ".env")));
+});
+
+test("setup --project naming another project than .env's makes that project's keys (nothing named as had but a provider key) and replaces the old ones, and says what still is the old project's", async (t) => {
+  const flow = await flowServer([], 200, { setup: ON_B });
+  t.after(flow.close);
+  const cwd = agentDir();
+  writeFileSync(join(cwd, ".env"), `OPENROUTER_API_KEY=${OWN}\nFLOW_FRAMEWORK_PROJECT=${PROJECT_A}\nFLOW_FRAMEWORK_WORKSPACE=acc_old1\nFLOW_FRAMEWORK_CLOUD_KEY=oci_old_aaaa\nFLOW_MESSAGING_KEY=fk_test_old_bbbb\nFLOW_FRAMEWORK_JOIN_CODE=old-code-1\nFLOW_LIVE_KEY=flow_live_old_cccc\n`);
+  writeFileSync(join(cwd, ".env.production"), "FLOW_MESSAGING_KEY=fk_live_old_dddd\nFLOW_MESSAGING_IMESSAGE_SENDER=snd_own\n");
+  const result = await run(["setup", "--project", PROJECT_B, "--json"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
+  assert.equal(result.code, 0, result.err);
+  const { body } = setupCall(flow);
+  assert.equal(body.project, PROJECT_B);
+  assert.deepEqual(body.have, ["OPENROUTER_API_KEY"]);
+  assert.ok(!("workspace" in body) && !("rotate" in body), "the old project's workspace is not sent, and nothing of B's is rotated");
+  const dotenv = readFileSync(join(cwd, ".env"), "utf8");
+  for (const line of [`FLOW_FRAMEWORK_PROJECT=${PROJECT_B}`, "FLOW_FRAMEWORK_WORKSPACE=acc_team1", `FLOW_FRAMEWORK_CLOUD_KEY=${KEYS.cloud_key}`, `FLOW_MESSAGING_KEY=${KEYS.messaging_key}`, "FLOW_FRAMEWORK_JOIN_CODE=brave-otter-1", `OPENROUTER_API_KEY=${OWN}`]) {
+    assert.ok(dotenv.split("\n").includes(line), line);
+  }
+  assert.deepEqual(result.lines[0]!.warnings, [
+    `.env.production still holds the lines of ${PROJECT_A}: choose this project's with npx @flow-engineer/flow lines use <line> --env production.`,
+    `FLOW_LIVE_KEY in .env is still ${PROJECT_A}'s: npx @flow-engineer/flow setup --live makes this project's.`,
+  ]);
+  assert.equal(readFileSync(join(cwd, ".env.production"), "utf8"), "FLOW_MESSAGING_KEY=fk_live_old_dddd\nFLOW_MESSAGING_IMESSAGE_SENDER=snd_own\n", "setup never writes another environment's file");
+});
+
+test("a project flow.engineer cannot find (404) or whose workspace you are not in (403) says where the id came from and how to pick one; an older server asked for a project writes nothing (project_unsupported)", async (t) => {
+  for (const [status, code] of [[404, "project_not_found"], [403, "not_a_member"]] as const) {
+    const flow = await flowServer([], 200, { setupError: { status, body: { error: code, error_description: `Refused: ${code}.` } } });
+    t.after(flow.close);
+    const cwd = agentDir();
+    writeFileSync(join(cwd, ".env"), `FLOW_FRAMEWORK_PROJECT=${PROJECT_A}\n`);
+    const result = await run(["setup", "--json"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
+    assert.equal(result.code, 3);
+    assert.deepEqual(result.lines.at(-1)!.error, { code, message: `/cli/setup answered ${status} ${code}: Refused: ${code}. FLOW_FRAMEWORK_PROJECT in .env names ${PROJECT_A}.`, next: "npx @flow-engineer/flow projects list" });
+    assert.equal(readFileSync(join(cwd, ".env"), "utf8"), `FLOW_FRAMEWORK_PROJECT=${PROJECT_A}\n`);
+  }
+  const older = await flowServer();
+  t.after(older.close);
+  const cwd = agentDir();
+  writeFileSync(join(cwd, ".env"), `FLOW_FRAMEWORK_CLOUD_KEY=oci_mine_aaaa\n`);
+  const result = await run(["setup", "--project", PROJECT_B, "--json"], { url: older.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
+  assert.equal(result.code, 3);
+  assert.equal(result.lines.at(-1)!.error.code, "project_unsupported");
+  assert.equal(readFileSync(join(cwd, ".env"), "utf8"), "FLOW_FRAMEWORK_CLOUD_KEY=oci_mine_aaaa\n");
+  assert.equal((await run(["setup", "--project", "cafe"], { url: older.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } })).code, 1, "--project takes an id");
+});
+
+test("setup --live answered without read (read: false, an older flow.engineer's member key) says reading production needs the owner's grant, with the server's next; the project in .env is sent", async (t) => {
+  const member = { ...LIVE, read: false, flow_live_key: { ...LIVE.flow_live_key, scopes: ["traces", "cloud", "model"] }, next: ["npx @flow-engineer/flow keys grant read"] };
+  const flow = await flowServer([], 200, { setupError: { status: 200, body: member } });
+  t.after(flow.close);
+  const cwd = agentDir();
+  writeFileSync(join(cwd, ".env"), `FLOW_FRAMEWORK_PROJECT=${PROJECT_B}\n`);
+  const human = await run(["setup", "--live"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
+  assert.equal(human.code, 0, human.err);
+  assert.equal(setupCall(flow).body.project, PROJECT_B);
+  assert.match(human.out, /^It does not read production yet: reading production \(npx @flow-engineer\/flow conversations --environment production, npx @flow-engineer\/flow insights\) needs the workspace owner's grant; Next below asks for it\.$/m);
+  assert.match(human.out, /^Next: npx @flow-engineer\/flow keys grant read$/m);
+  assert.doesNotMatch(human.out, /^Production reads/m);
+  const json = await run(["setup", "--live", "--json"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
+  assert.equal(json.lines[0]!.read, false);
+  assert.deepEqual(json.lines[0]!.next, ["npx @flow-engineer/flow keys grant read"]);
+});
+
+test("status names the project (with its name and workspace once flow.engineer says them) and the lines each environment's file sets, never a key", async (t) => {
+  const flow = await flowServer([], 200, { setup: ON_B });
+  t.after(flow.close);
+  const cwd = agentDir();
+  writeFileSync(join(cwd, ".env"), `OPENROUTER_API_KEY=${OWN}\nFLOW_FRAMEWORK_PROJECT=${PROJECT_B}\nFLOW_MESSAGING_KEY=${KEYS.messaging_key}\nFLOW_MESSAGING_TELEGRAM_SENDER=snd_tg\nFLOW_FRAMEWORK_JOIN_CODE=brave-otter-1\n`);
+  writeFileSync(join(cwd, ".env.production"), "FLOW_MESSAGING_KEY=fk_live_prodsecret_9999\nFLOW_MESSAGING_IMESSAGE_SENDER=snd_own\n");
+  const signed = await run(["status", "--json"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
+  assert.equal(signed.code, 0, signed.err);
+  assert.equal(setupCall(flow).body.project, PROJECT_B);
+  assert.ok(!("ambiguous" in setupCall(flow).body), "status refuses nothing: it only asks");
+  assert.deepEqual(signed.lines[0]!.project, ON_B.project);
+  assert.deepEqual(signed.lines[0]!.environments, {
+    local: { file: ".env", exists: true, senders: { FLOW_MESSAGING_TELEGRAM_SENDER: "snd_tg" }, messaging_key: "test" },
+    staging: { file: ".env.staging", exists: false, senders: {}, messaging_key: null },
+    production: { file: ".env.production", exists: true, senders: { FLOW_MESSAGING_IMESSAGE_SENDER: "snd_own" }, messaging_key: "live" },
+  });
+  const human = await run(["status"], { url: flow.url, config: temp(), cwd });
+  assert.match(human.out, new RegExp(`^Project: ${PROJECT_B}$`, "m"));
+  assert.match(human.out, /^Lines in local \(\.env\): FLOW_MESSAGING_TELEGRAM_SENDER=snd_tg, a test Messaging key$/m);
+  assert.match(human.out, /^Lines in staging \(\.env\.staging\): no such file, so deploy sends \.env's \(npx @flow-engineer\/flow lines use <line> --env staging chooses one\)$/m);
+  assert.match(human.out, /^Lines in production \(\.env\.production\): FLOW_MESSAGING_IMESSAGE_SENDER=snd_own, a live Messaging key$/m);
+  for (const r of [signed, human]) assert.ok(!r.out.includes("prodsecret") && !r.err.includes("prodsecret"));
+  assert.match((await run(["status"], { url: flow.url, config: temp(), cwd: agentDir() })).out, /^Project: none in \.env yet/m);
 });

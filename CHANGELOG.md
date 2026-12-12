@@ -2,7 +2,7 @@
 
 Every release's changes, and a **Migration notes** section for each ([docs/releasing.md](docs/releasing.md)).
 
-## Unreleased
+## 0.22.0 (12 Dec 2026)
 
 ### Fixed
 
@@ -20,9 +20,50 @@ Every release's changes, and a **Migration notes** section for each ([docs/relea
   before this has no `install.ps1` until it is published again, and `/cli.ps1` stays the agent's own route.
   Self-hosted (`--base-url`): serve `install.ps1` at `<base-url>/cli.ps1`.
 
+- **Projects by id, and lines per environment.** `flow setup` keeps the agent's project in `.env` as
+  `FLOW_FRAMEWORK_PROJECT` (its `agt_` id, from flow.engineer's answer) and sends it on every run, so the keys are
+  always that project's; it prints the project, and `--json` has `project` (`{id, name, workspace}`, null from an
+  older flow.engineer). Without one, a name two of your projects share is refused instead of guessed (409
+  `project_ambiguous`, exit 3, each one's id, name and workspace printed and in `error.matches`, next
+  `flow projects use <id>`); 404 `project_not_found` and 403 `not_a_member` say where the id came from and point at
+  `flow projects list`. New commands:
+  - `flow projects create <name> [--workspace <name|acc_id>]` makes a project and prints its id.
+  - `flow projects use <id>` (`flow setup --project <id>`) puts this folder's agent on that project: it writes
+    `FLOW_FRAMEWORK_PROJECT` and the project's keys into `.env`. A folder on another project gets the new
+    project's keys in place of the old ones (a provider model key stays), and warnings name what is still the old
+    project's. An older flow.engineer that cannot set up by id writes nothing (`project_unsupported`).
+  - `flow lines list` lists the project's lines (Flow's shared ones, its own lines and pools) and which
+    environment's file uses each; `flow projects list` adds a LINES column when flow.engineer lists them.
+  - `flow lines use <line> [--env local|staging|production]` (`snd_...`, `lpl_...`, a phone number, or `shared`)
+    writes the line's sender and the Messaging key it needs into `.env`, `.env.staging` or `.env.production`: a
+    live key made for an own line or pool, a test key for the shared lines (the one `.env` has, if any). The key
+    is never printed (prefix and last 4 only); what it replaces is said; a file it makes is 0600 and added to
+    `.gitignore`. Environments on one Messaging app and mode are allowed, with a warning: only the one started
+    most recently receives messages (while `npm start` runs, it and the deployed agent compete). A project with no
+    Messaging app yet lists no lines; `lines use shared` makes the app first.
+- **`flow deploy --env staging|production` reads `.env`, then `.env.staging` or `.env.production` over it** (`promote`:
+  `.env.production`). A live key from `.env.staging` goes to staging, with a warning; one only in `.env` is still
+  left out. A test key from `.env.production` goes without the test-key warning. Hosting's `warnings` are printed
+  and are the deploy answer's `warnings` in `--json` (`[]` when none). `FLOW_FRAMEWORK_PROJECT` is never sent as
+  a secret.
+- **`flow setup --live` for any member of the workspace.** The CLI no longer says the key is the owner's only. A
+  member's key reads production as the owner's does (de-identified unless `--content`); `--json` adds `read`
+  (`true`). Only an older flow.engineer answers a member's key without read (`read: false`): the CLI then says
+  reading production needs the owner's grant, and its next is the server's (`flow keys grant read`).
+  `--project <id>` goes with `--live` too.
+- **`flow status` shows the project and each environment's lines:** `project` (`{id, name, workspace}` or null) and
+  `environments.local|staging|production` (`file`, `exists`, `senders`, `messaging_key`: `live`, `test`, `set` or
+  null, never a value) in `--json`.
+
 ### Migration notes
 
-None. A CLI file that sets `update.command` keeps it on Windows too.
+- **A package name two of your projects share stops `setup`.** Every setup now sends `ambiguous: "refuse"`: a
+  folder with no `FLOW_FRAMEWORK_PROJECT` whose package name two of your projects share gets `project_ambiguous`
+  (exit 3, the matches listed) where an older CLI picked the oldest. To move: run `flow projects use <id>` once;
+  the id is kept in `.env` and every later setup uses it.
+
+Nothing else breaks. A CLI file that sets `update.command` keeps it on Windows too. Against an older flow.engineer,
+setup, link and status work as before and write no `FLOW_FRAMEWORK_PROJECT`.
 
 ## 0.21.1 (26 Nov 2026)
 

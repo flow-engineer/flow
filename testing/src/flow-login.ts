@@ -6,8 +6,8 @@
 //                                                authorization_pending, slow_down, expired_token, access_denied, invalid_grant
 //   POST /cli/revoke (bearer) {}              ends this token
 //   GET  /cli/whoami (bearer)                 -> {account, email, token}
-//   POST /cli/setup (bearer) {name, hostname, channels, have, workspace?, rotate?, rotate_now?}
-//        -> {agent_id, workspace_id?, workspace_name?, cloud_key?, traces_key?, traces_url?, messaging_key?, flow_key?, model_credit?, join_code, account, app_id,
+//   POST /cli/setup (bearer) {name, hostname, channels, have, workspace?, rotate?, rotate_now?, project?, ambiguous?}
+//        -> {agent_id, project?, workspace_id?, workspace_name?, cloud_key?, traces_key?, traces_url?, messaging_key?, flow_key?, model_credit?, join_code, account, app_id,
 //            dashboard_url, try_url, <channel>_sender?, <channel>_link? (telegram, whatsapp, imessage: each only while
 //            that shared sender is open), try_urls?, trial?, minted, next}; a 502 carries every field that worked too;
 //        flow_key is the agent's one Flow key, {env: "FLOW_KEY", value: "flow_test_...", kid, mode, scopes, agent_id,
@@ -22,14 +22,21 @@
 //        personal one; workspace_id and workspace_name are the workspace the agent and its cloud and traces keys are in
 //        (whenever observe answered; an older server sends neither); 403 not_a_member, 409 workspace_ambiguous (pass the id);
 //        429 slow_down with Retry-After; 403 for a trial limit (sandbox_allowance_used, ...), its next prose
+//        project is an observe project's id (agt_ and 26 Crockford base32, else 400), the one the agent's keys are made for; absent, the project is
+//        found by name. ambiguous: "refuse" makes a name two projects share a 409 project_ambiguous with
+//        matches: [{id, name, workspace: {id, name}, created_at}] and next (an older CLI sends neither and gets the
+//        oldest). The answer's project is {id, name, workspace: {id, name}} (an older server sends none);
+//        404 project_not_found, 403 not_a_member.
 //        Any answer may carry warnings: up to 20 strings to show the owner as they are.
-//   POST /cli/setup (bearer) {live: true, content, name, workspace?, rotate: false | ["flow_live_key"]}  (setup --live)
+//   POST /cli/setup (bearer) {live: true, content, name, workspace?, project?, rotate: false | ["flow_live_key"]}  (setup --live)
 //        -> {flow_live_key: {env: "FLOW_LIVE_KEY", value: "flow_live_...", kid, mode: "live", scopes, content,
 //            text: "deidentified" | "raw", expires_at (30 days), idle_days (7), checklist}, advisory, stopped?,
-//            workspace_id, workspace_name, agent_id, flow_agent_id, account, minted, next}; no other key and no
+//            workspace_id, workspace_name, agent_id, flow_agent_id, account, minted, next, read?}; any member of the
+//            workspace gets one, with read as the owner's (an older flow.engineer answered a member's without it:
+//            read: false, next naming keys grant read, which the owner approves); no other key and no
 //            Messaging call. The key is the agent's live Flow key with safe defaults (read, de-identified unless
 //            content; tests; traces; model; no sends, no live deploy: those are flow keys grant send|deploy). It
-//            replaces the agent's earlier live keys at once (their kids in stopped); rotate is still taken. 403 owner_only, health_workspace, content_not_allowed; 404 not_set_up; 502 observe_failed
+//            replaces the agent's earlier live keys at once (their kids in stopped); rotate is still taken. 403 owner_only (an older server), health_workspace, content_not_allowed; 404 not_set_up; 502 observe_failed
 //            (the key is revoked before any error goes out). An older server ignores live: so the request also names
 //            every key as had and no channel, and its 400 invalid_request to rotate ["flow_live_key"], or a 200 with
 //            no flow_live_key, means it makes no live keys
@@ -46,8 +53,18 @@
 //   GET  <model URL>/credit (bearer FLOW_KEY) -> {limit_usd, spent_usd, left_usd, default_model, models};
 //        the model URL is src/model.ts's flowModelURL (flow.engineer/llm/framework/v1); 401 invalid_api_key,
 //        403 insufficient_scope (the key lacks model), 402 trial_credit_used or trial_credit_unavailable
-//   GET  /cli/projects[?workspace=<acc_id>] (bearer) -> {projects: [{id, name, workspace: {id, name}, created_at, owner}]};
-//        every project in the account's workspaces (or that one), owner: whether this account may delete it
+//   GET  /cli/projects[?workspace=<acc_id>] (bearer) -> {projects: [{id, name, workspace: {id, name}, created_at, owner, lines?}]};
+//        every project in the account's workspaces (or that one), owner: whether this account may delete it;
+//        lines (a newer server) as GET /cli/lines lists them
+//   POST /cli/projects (bearer) {name, workspace?} -> 201 {project: {id, name, workspace: {id, name}, created_at}}
+//   GET  /cli/lines?project=<id> (bearer) -> {project: {id, name}, messaging_app?, lines: [{id, channel, kind: shared|own|pool,
+//        mode?: test|live, address (null for a pool), display_name, status, can_initiate, sender_env, join_message?}], warnings?}:
+//        the project's lines in both modes, mode the key's mode that reaches the line (absent from an older server:
+//        shared is test, own and pool live); messaging_app false: the project has no Messaging app yet, so no
+//        lines, not even Flow's shared ones (the first /cli/lines/key makes the app)
+//   POST /cli/lines/key (bearer) {project, kind: own|shared, label?} -> 201 {key: {id, prefix, last4, mode, secret}}:
+//        a Flow Messaging key for the project's app (made first when it has none), its secret shown once; own is
+//        fk_live_, shared fk_test_; label 1 to 64 letters, digits, spaces, ., _, : or - (default cli:<hostname>)
 //   DELETE /cli/projects/<id> (bearer)        -> {project: {id, name, deleted_at, restore_until}};
 //        401 signed_out, 403 owner_only (only the organization's owner deletes), 404 not_found, 502 observe_unavailable
 // Every error is flat: {"error": "<code>", "error_description": "<sentence>", "next": "<command, URL or sentence>"}
@@ -200,8 +217,18 @@ export interface FlowKey {
   previous_expires_at?: string | null;
 }
 
+/** An observe project as setup and POST /cli/projects answer it. */
+export interface ProjectRef {
+  id: string;
+  name: string;
+  workspace: { id: string; name: string };
+  created_at?: string;
+}
+
 export interface SetupAnswer {
   agent_id: string;
+  /** The observe project the keys are for (FLOW_FRAMEWORK_PROJECT); absent from an older server. */
+  project?: ProjectRef;
   /** The observe workspace (acc_...) the agent and its cloud and traces keys are in; absent from an older server. */
   workspace_id?: string;
   workspace_name?: string;
@@ -384,7 +411,7 @@ export async function whoami(url: string, token: string): Promise<Account> {
   return answer.body as unknown as Account;
 }
 
-export async function setup(url: string, token: string, request: { name: string; hostname: string; channels: string[]; have: string[]; traces_url?: string; workspace?: string; rotate?: true | string[]; rotate_now?: true }): Promise<SetupAnswer> {
+export async function setup(url: string, token: string, request: { name: string; hostname: string; channels: string[]; have: string[]; traces_url?: string; workspace?: string; rotate?: true | string[]; rotate_now?: true; project?: string; ambiguous?: "refuse" }): Promise<SetupAnswer> {
   const answer = await call(url, "/cli/setup", { token, body: request });
   // A 200 is returned whole even without a join code: the keys it minted are shown only now.
   if (answer.status !== 200) throw refused("/cli/setup", answer, url);
@@ -434,10 +461,13 @@ export interface LiveSetupAnswer {
   minted?: string[];
   next?: string[];
   warnings?: string[];
+  project?: ProjectRef;
+  /** false (an older flow.engineer, for a member): the key reads production only once the owner grants read (next says how). */
+  read?: boolean;
 }
 
 /** `flow setup --live`: mints the agent's live Flow key; a 200 without flow_live_key is an older server's (it made nothing). */
-export async function setupLive(url: string, token: string, request: { live: true; content: boolean; name: string; workspace?: string; rotate: false | ["flow_live_key"]; hostname: string; channels: []; have: string[] }): Promise<LiveSetupAnswer> {
+export async function setupLive(url: string, token: string, request: { live: true; content: boolean; name: string; workspace?: string; project?: string; rotate: false | ["flow_live_key"]; hostname: string; channels: []; have: string[] }): Promise<LiveSetupAnswer> {
   const answer = await call(url, "/cli/setup", { token, body: request });
   if (answer.status !== 200) throw refused("/cli/setup", answer, url);
   return answer.body as LiveSetupAnswer;
@@ -555,6 +585,34 @@ export interface Project {
   workspace: { id: string; name: string };
   created_at: string;
   owner: boolean;
+  /** The project's lines, from a server that lists them here. */
+  lines?: Line[];
+}
+
+/** One of a project's lines as GET /cli/lines lists it: a Flow Messaging sender (snd_) or line pool (lpl_). */
+export interface Line {
+  id: string;
+  channel: string;
+  kind: "shared" | "own" | "pool";
+  /** The mode of the Messaging key that reaches it: test (Flow's shared lines) or live (the project's own). */
+  mode?: "test" | "live";
+  address?: string | null;
+  display_name?: string | null;
+  status?: string | null;
+  can_initiate?: boolean;
+  /** The .env name the agent reads it from, such as FLOW_MESSAGING_IMESSAGE_SENDER. */
+  sender_env: string;
+  /** What a person sends to reach it, when the server says. */
+  join_message?: string | null;
+}
+
+/** A Flow Messaging key POST /cli/lines/key made: the secret is in this answer only. */
+export interface LineKey {
+  id?: string;
+  prefix?: string;
+  last4?: string;
+  mode?: string;
+  secret: string;
 }
 
 /** What DELETE /cli/projects/<id> answers: the Flow team can restore it until restore_until. */
@@ -577,4 +635,31 @@ export async function deleteProject(url: string, token: string, id: string): Pro
   const answer = await call(url, `/cli/projects/${encodeURIComponent(id)}`, { token, method: "DELETE" });
   if (answer.status !== 200 || !answer.body.project || typeof answer.body.project !== "object") throw refused("/cli/projects", answer, url);
   return answer.body.project as DeletedProject;
+}
+
+/** A new project, in `workspace` (an acc_ id or a name) or the account's own. */
+export async function createProject(url: string, token: string, name: string, workspace?: string): Promise<ProjectRef> {
+  const answer = await call(url, "/cli/projects", { token, body: { name, ...(workspace ? { workspace } : {}) } });
+  if ((answer.status !== 200 && answer.status !== 201) || !answer.body.project || typeof answer.body.project !== "object") throw refused("/cli/projects", answer, url);
+  return answer.body.project as ProjectRef;
+}
+
+/** The project's lines: Flow's shared ones, and its own lines and pools. */
+export async function listLines(url: string, token: string, project: string): Promise<{ project: { id: string; name?: string | null }; messaging_app: boolean | null; lines: Line[]; warnings: string[] }> {
+  const answer = await call(url, `/cli/lines?project=${encodeURIComponent(project)}`, { token, method: "GET" });
+  if (answer.status !== 200 || !Array.isArray(answer.body.lines)) throw refused("/cli/lines", answer, url);
+  const named = answer.body.project && typeof answer.body.project === "object" ? (answer.body.project as { id: string; name?: string | null }) : { id: project };
+  const app = typeof answer.body.messaging_app === "boolean" ? answer.body.messaging_app : null;
+  return { project: named, messaging_app: app, lines: answer.body.lines as Line[], warnings: warningsOf(answer.body) };
+}
+
+/** The mode of the key a line needs: the server's, else by kind (an older answer): shared test, own and pool live. */
+export const lineMode = (line: Line): "test" | "live" => line.mode ?? (line.kind === "shared" ? "test" : "live");
+
+/** A Flow Messaging key for the project's app: own (fk_live_, its own lines) or shared (fk_test_, Flow's shared lines). */
+export async function lineKey(url: string, token: string, request: { project: string; kind: "own" | "shared"; label: string }): Promise<LineKey> {
+  const answer = await call(url, "/cli/lines/key", { token, body: request });
+  const key = answer.body.key as LineKey | undefined;
+  if ((answer.status !== 200 && answer.status !== 201) || typeof key?.secret !== "string" || !key.secret) throw refused("/cli/lines/key", answer, url);
+  return key;
 }

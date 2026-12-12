@@ -22,7 +22,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   currentToken, deleteCredentials, deletePending, LoginRefused, loginUrl, pollToken, readPending, REQUEST_TIMEOUT_MS, revoke, saveCredentials, savePending,
   grantKey, grantStatus, listKeys, modelCredit, revokeKey, SETUP_ENV, setup, setupLive, startDevice, TimedOut, tryLink, warningsOf, whoami,
-  type Account, type ChecklistLine, type GrantAnswer, type GrantedKey, type ListedKey, type LiveKey, type LiveSetupAnswer, type ModelCredit, type PendingLogin, type SetupAnswer,
+  type Account, type ChecklistLine, type GrantAnswer, type GrantedKey, type ListedKey, type LiveKey, type LiveSetupAnswer, type ModelCredit, type PendingLogin, type ProjectRef, type SetupAnswer,
 } from "./flow-login.ts";
 import { ADVISORY, advisoryLines, checklistLines, liveKid, textLine } from "./cloud-call.ts";
 import { packageRoot, setDisplayName } from "./new.ts";
@@ -39,7 +39,7 @@ export const ACCOUNT_LINES = `  flow login [--wait | --no-wait] [--timeout <s>] 
                             waiting for the same code, --no-wait returns at once
   flow logout [--json]      End this machine's sign-in and delete its token
   flow whoami [--json]      Show the account you are signed in as
-  flow setup [--replace] [--rotate <keys> [--now]] [--workspace <name|acc_id>] [--display-name <name>] [--ci] [--json]
+  flow setup [--project <id>] [--replace] [--rotate <keys> [--now]] [--workspace <name|acc_id>] [--display-name <name>] [--ci] [--json]
                             Write this agent's keys (its Flow key FLOW_KEY, which also pays for the
                             model on the account's trial credit when there is no provider key, test
                             cloud, traces, Flow Messaging) and each open channel's sender into
@@ -47,16 +47,22 @@ export const ACCOUNT_LINES = `  flow login [--wait | --no-wait] [--timeout <s>] 
                             messaging or all makes those keys again (the old FLOW_KEY works 24 h
                             more; --now ends it at once). --workspace (here and on link) puts the
                             agent in that observe workspace of yours, kept in .env as
-                            FLOW_FRAMEWORK_WORKSPACE; a new one makes the cloud and traces keys again
-  flow setup --live [--content] [--workspace <name|acc_id>] [--json]
+                            FLOW_FRAMEWORK_WORKSPACE; a new one makes the cloud and traces keys again.
+                            The project is kept in .env as FLOW_FRAMEWORK_PROJECT and sent back on
+                            every run; --project <id> (as flow projects use) takes that project,
+                            and another one than .env's replaces its keys with the new project's.
+                            Without either, a name two of your projects share is refused with both
+                            (project_ambiguous): pick one with flow projects use <id>
+  flow setup --live [--content] [--workspace <name|acc_id>] [--project <id>] [--json]
                             Write the agent's live Flow key, FLOW_LIVE_KEY, into ./.env with safe
                             defaults: it reads production conversations, traces and Insights
                             (which flow conversations and flow insights then use), runs tests,
                             writes traces and uses the model; it messages no customer and deploys
-                            nothing live (flow keys grant send|deploy). The workspace's owner
-                            only; a health workspace gets none. Text is de-identified unless
-                            --content. It replaces the agent's earlier live key at once, lasts 30
-                            days and ends after 7 days unused. It prints what the key can do
+                            nothing live (flow keys grant send|deploy). Any member of the
+                            workspace gets one, reading production as the owner's does; a health
+                            workspace gets none. Text is de-identified unless --content. It replaces the agent's earlier live
+                            key at once, lasts 30 days and ends after 7 days unused. It prints
+                            what the key can do
   flow keys [list] [--all | --agent <name>] [--json]
                             This folder's agent's live keys (--all: every agent's on your account),
                             never their values: agent, mode, last 4, when it expires
@@ -75,8 +81,9 @@ export const ACCOUNT_LINES = `  flow login [--wait | --no-wait] [--timeout <s>] 
                             (here and on setup) renames the agent: package.json's displayName and
                             its prompt, agent/AGENTS.md; the phone link then says "Join <name>"
   flow status [--json]      What this folder has and lacks: FLOW_KEY and the model key (never their
-                            values) with the trial credit left, the workspace, the
-                            sign-in, each channel's sender in .env, and, signed in, which channels
+                            values) with the trial credit left, the project and the workspace, the
+                            sign-in, each channel's sender in .env, the lines each environment's
+                            file (.env, .env.staging, .env.production) sets, and, signed in, which channels
                             are open now and their free-trial counts (the account's, across all
                             its agents; --json's account_trial). setup, link and status name
                             the paid plans (https://flow.engineer/dashboard/plans) once a channel's
@@ -124,6 +131,8 @@ export class Stop extends Error {
   retryAfter: number | null | undefined;
   /** The server's warnings that came with the error. */
   warnings: string[] = [];
+  /** More fields for --json's error object (a shared project name's matches). */
+  extra: Record<string, unknown> = {};
   constructor(code: string, message: string, next: string | undefined, exit: number) {
     super(message);
     this.code = code;
@@ -158,7 +167,7 @@ export async function accountCli(command: string, args: string[]): Promise<numbe
               force: { type: "boolean", default: false },
             }
           : {}),
-        ...(command === "setup" ? { replace: { type: "boolean", default: false }, rotate: { type: "string" }, now: { type: "boolean", default: false }, ci: { type: "boolean", default: false }, live: { type: "boolean", default: false }, content: { type: "boolean", default: false } } : {}),
+        ...(command === "setup" ? { replace: { type: "boolean", default: false }, rotate: { type: "string" }, now: { type: "boolean", default: false }, ci: { type: "boolean", default: false }, live: { type: "boolean", default: false }, content: { type: "boolean", default: false }, project: { type: "string" } } : {}),
         ...(command === "link" ? { channel: { type: "string", default: "telegram" } } : {}),
         ...(command === "link" || command === "setup" ? { "display-name": { type: "string" }, workspace: { type: "string" } } : {}),
       },
@@ -185,7 +194,7 @@ export async function accountCli(command: string, args: string[]): Promise<numbe
   }
   const notLive = ["replace", "now", "ci", "display-name"].filter((n) => values[n] !== undefined && values[n] !== false);
   if (live && (notLive.length || rotate.some((k) => k !== "live"))) {
-    return usageExit(args, `flow setup --live takes --content, --workspace, --rotate (with no value) and --json${notLive.length ? `, not --${notLive.join(", --")}` : ""}.`, USAGE);
+    return usageExit(args, `flow setup --live takes --content, --workspace, --project, --rotate (with no value) and --json${notLive.length ? `, not --${notLive.join(", --")}` : ""}.`, USAGE);
   }
   if (!live && (rotate.some((k) => !(k in ROTATE)) || (rotate.includes("all") && rotate.length > 1))) {
     return usageExit(args, `flow setup: --rotate takes ${Object.keys(ROTATE).filter((k) => k !== "all").join(", ")} (comma-separated), or all.`, USAGE);
@@ -197,6 +206,10 @@ export async function accountCli(command: string, args: string[]): Promise<numbe
   // flow.engineer takes a workspace's acc_ id or its name: 1 to 100 characters, no control characters.
   if (workspace !== undefined && (!workspace || workspace.length > 100 || /[\u0000-\u001f\u007f]/.test(workspace))) {
     return usageExit(args, `flow ${command}: --workspace takes a workspace's name or its acc_ id, 1 to 100 characters.`, USAGE);
+  }
+  const project = typeof values.project === "string" ? values.project.trim() : undefined;
+  if (project !== undefined && !PROJECT_ID.test(project)) {
+    return usageExit(args, `flow setup: --project takes a project's id (agt_..., as ${RUN} projects list shows it).`, USAGE);
   }
   const json = values.json === true;
   // Straight to the file descriptors, never buffered: a coding agent's cut-off command keeps every line.
@@ -223,17 +236,18 @@ export async function accountCli(command: string, args: string[]): Promise<numbe
     else if (command === "logout") await logout(json, out, say);
     else if (command === "whoami") await showAccount(json, out, say);
     else if (command === "status") await status(json, out, say);
-    else if (command === "setup" && live) await setupLiveKey({ content: values.content === true, rotate: rotate.length > 0, workspace }, json, out, say);
-    else if (command === "setup") await setupEnv({ replace: values.replace === true, rotate, now: values.now === true, ci: values.ci === true, workspace }, json, out, say);
+    else if (command === "setup" && live) await setupLiveKey({ content: values.content === true, rotate: rotate.length > 0, workspace, project }, json, out, say);
+    else if (command === "setup") await setupEnv({ replace: values.replace === true, rotate, now: values.now === true, ci: values.ci === true, workspace, project }, json, out, say);
     else await link({ channel, noBrowser: values["no-browser"] === true, timeoutSeconds, renamed, workspace }, json, out, say);
     return EXIT.ok;
   } catch (error) {
     const stop = asStop(error);
     printWarnings(stop.warnings);
-    writeAll(2, `${!stop.next ? stop.message : isCommand(stop.next) ? `${stop.message} Next: ${stop.next}` : `${stop.message}\n${stop.next}`}\n`);
+    // A message of several lines (a list of matches) has its next step on a line of its own.
+    writeAll(2, `${!stop.next ? stop.message : isCommand(stop.next) ? `${stop.message}${stop.message.includes("\n") ? "\n" : " "}Next: ${stop.next}` : `${stop.message}\n${stop.next}`}\n`);
     if (json) {
       out(stop instanceof Pending ? stop.report : {
-        ...errorReport(stop.code, stop.message, stop.next, stop.retryAfter !== undefined ? { retry_after: stop.retryAfter } : {}),
+        ...errorReport(stop.code, stop.message, stop.next, { ...(stop.retryAfter !== undefined ? { retry_after: stop.retryAfter } : {}), ...stop.extra }),
         ...(stop.warnings.length ? { warnings: stop.warnings } : {}),
       });
     }
@@ -266,6 +280,12 @@ export function asStop(error: unknown): Stop {
       stop = new Stop(error.code, `${error.message} ${wait !== undefined ? `Wait ${wait} s before trying again.` : "Wait a little before trying again."}`, error.next, EXIT.pending);
       stop.retryAfter = wait ?? null;
     }
+    // A name two projects share (setup with ambiguous "refuse"): each one's id, name and workspace.
+    else if (error.code === "project_ambiguous" && Array.isArray(error.fields.matches)) {
+      const matches = (error.fields.matches as ProjectRef[]).filter((m) => m && typeof m.id === "string");
+      stop = new Stop(error.code, [error.message, ...matches.map(matchLine)].join("\n"), error.next ?? `${RUN} projects use <id>`, EXIT.refused);
+      stop.extra = { matches };
+    }
     // Status 0: refused here, before any request (an http login URL).
     else stop = new Stop(error.code, error.message, error.next, error.status === 0 ? EXIT.usage : EXIT.refused);
     stop.warnings = warningsOf(error.fields);
@@ -275,6 +295,10 @@ export function asStop(error: unknown): Stop {
   const cause = (error as { cause?: { code?: string } }).cause?.code;
   return new Stop("network", `Could not reach ${loginUrl()}: ${cause ?? (error as Error).message}.`, undefined, EXIT.network);
 }
+
+/** One project of a shared name, as setup and projects print it: id, name, workspace. */
+export const matchLine = (p: { id: string; name?: string; workspace?: { id?: string; name?: string } }) =>
+  `  ${p.id}  ${p.name ?? ""}${p.workspace ? `  (${[p.workspace.name, p.workspace.id].filter(Boolean).join(", ")})` : ""}`;
 
 /**
  * The token to send and the server to send it to. A saved token goes only to the server that issued
@@ -467,8 +491,8 @@ async function showAccount(json: boolean, out: Out, say: Say): Promise<void> {
 /** The live Flow key's name in .env (setup --live). */
 const LIVE_ENV = "FLOW_LIVE_KEY";
 const SECRET = new Set<string>([SETUP_ENV.cloud_key, SETUP_ENV.traces_key, SETUP_ENV.messaging_key, LIVE_ENV, ...MODEL_KEY_NAMES]);
-const masked = (name: string, value: string) => (SECRET.has(name) ? `${/^[a-z]+_(?:test_|live_)?/.exec(value)?.[0] ?? ""}…${value.slice(-4)}` : value);
-const ENV_LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
+export const masked = (name: string, value: string) => (SECRET.has(name) ? `${/^[a-z]+_(?:test_|live_)?/.exec(value)?.[0] ?? ""}…${value.slice(-4)}` : value);
+export const ENV_LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
 /** The setting that sends what was written with traces, and its older name (src/names.ts). */
 const TRACES_CONTENT_NAMES = ["FLOW_FRAMEWORK_TRACES_CONTENT", "CHINWAG_TRACES_CONTENT"];
 const TRACES_CONTENT_NOTE = "# The test traces key sends message text to the Staging dashboard. To send metadata only, set this to 0.";
@@ -496,7 +520,7 @@ const REPLY_ONLY: Record<string, string> = {
 };
 
 /** Refuses a folder that is not an agent's (no package.json), before anything signs in or is minted. */
-function agentFolder(dir: string): void {
+export function agentFolder(dir: string): void {
   if (existsSync(join(dir, "package.json"))) return;
   throw new Stop("not_an_agent_folder", `${dir} has no package.json, so it is not an agent's folder; its keys would land in the wrong .env.`,
     `cd into your agent's folder, or make an agent here first: ${RUN} init`, EXIT.usage);
@@ -618,6 +642,33 @@ const OPEN_HINT: Record<string, string> = {
 const WORKSPACE_ENV = "FLOW_FRAMEWORK_WORKSPACE";
 /** The answer's workspace_id, under the name setupEnv gives it only when a workspace was asked for. */
 const WORKSPACE_FIELD = "workspace_kept";
+/** The observe project this folder's agent is (its agt_ id), from setup's answer; setup sends it back. */
+export const PROJECT_ENV = "FLOW_FRAMEWORK_PROJECT";
+/** An observe project's id as --project takes it (and flow.engineer checks it): agt_ and 26 Crockford base32 characters. */
+export const PROJECT_ID = /^agt_[0-9A-HJKMNP-TV-Z]{26}$/;
+/** Each environment's file: npm start reads .env; deploy reads .env, then .env.staging or .env.production over it. */
+export const ENV_FILES = { local: ".env", staging: ".env.staging", production: ".env.production" } as const;
+export type EnvName = keyof typeof ENV_FILES;
+/** A channel's sender name in a .env, FLOW_MESSAGING_<CHANNEL>_SENDER. */
+export const SENDER_NAME = /^FLOW_MESSAGING_[A-Z0-9]+_SENDER$/;
+
+/** The answer's project when it names one (a newer server), else undefined. */
+const projectOf = (fields: Record<string, unknown>): ProjectRef | undefined => {
+  const p = objectField<ProjectRef>(fields, "project");
+  return typeof p?.id === "string" && p.id ? p : undefined;
+};
+/** "cafe (agt_...) in Team (acc_...)" */
+const projectLine = (p: ProjectRef) => `${p.name ? `${p.name} (${p.id})` : p.id}${p.workspace?.id ? ` in ${p.workspace.name ? `${p.workspace.name} (${p.workspace.id})` : p.workspace.id}` : ""}`;
+
+/**
+ * A project setup was given that flow.engineer refused (404 project_not_found, 403 not_a_member), said
+ * with where the id came from; the server's next step, else the list of the account's projects.
+ */
+function projectRefused(error: LoginRefused, project: string, given: boolean): Stop {
+  const stop = new Stop(error.code, `${error.message}${given ? "" : ` ${PROJECT_ENV} in .env names ${project}.`}`, error.next ?? `${RUN} projects list`, EXIT.refused);
+  stop.warnings = warningsOf(error.fields);
+  return stop;
+}
 
 /** --workspace names another workspace than the one .env's cloud and traces keys are in (none named yet: the personal one). */
 function movesWorkspace(workspace: string | undefined, value: (name: string) => string | undefined): boolean {
@@ -628,6 +679,8 @@ function movesWorkspace(workspace: string | undefined, value: (name: string) => 
 }
 
 interface SetupOptions {
+  /** --project (flow projects use): an observe project's id; undefined sends .env's FLOW_FRAMEWORK_PROJECT, if any. */
+  project?: string;
   replace: boolean;
   /** --rotate's names (key, cloud, traces, messaging, or all). */
   rotate: string[];
@@ -644,9 +697,9 @@ function agentName(dir: string): string {
   return named.replace(/^@[^/]*\//, "").replace(/[^A-Za-z0-9 ._-]/g, "-").slice(0, 64) || "my-agent";
 }
 
-/** The folder's .env: its path, its lines (no trailing empty one) and the values they set. */
-function dotenvFile(dir: string): { file: string; lines: string[]; before: Map<string, string> } {
-  const file = join(dir, ".env");
+/** The folder's .env (or another env file): its path, its lines (no trailing empty one) and the values they set. */
+export function dotenvFile(dir: string, name = ".env"): { file: string; lines: string[]; before: Map<string, string> } {
+  const file = join(dir, name);
   const text = existsSync(file) ? readFileSync(file, "utf8") : "";
   const lines = text ? text.split("\n") : [];
   if (lines.at(-1) === "") lines.pop();
@@ -657,19 +710,23 @@ function dotenvFile(dir: string): { file: string; lines: string[]; before: Map<s
 const LIVE_NEXT = [`${RUN} insights`, `${RUN} conversations --environment production`];
 
 /**
- * `flow setup --live`: the agent's live Flow key, FLOW_LIVE_KEY, made by flow.engineer (its
- * workspace's owner only) with safe defaults and written into .env, always over an older one (its
+ * `flow setup --live`: the agent's live Flow key, FLOW_LIVE_KEY, made by flow.engineer (for any
+ * member of its workspace) with safe defaults and written into .env, always over an older one (its
  * value is shown only now), then what it can do (the server's checklist, ✓/✗) and the advisory tiers. Every key is named as had and no channel asked for, so an older flow.engineer that ignores
  * `live` makes nothing; its 400 to rotate ["flow_live_key"], or a 200 with no flow_live_key, says
- * it makes no live keys yet. Refusals (owner_only, health_workspace, content_not_allowed,
- * not_set_up) pass through with their next step; a 502 (observe_failed) exits as a network failure.
+ * it makes no live keys yet. Any member's key reads production as the owner's does; an older
+ * flow.engineer may answer a member's without read (read: false): reading production then needs
+ * the owner's grant, and the answer's next says how. Refusals (owner_only from an older
+ * server, health_workspace, content_not_allowed, not_set_up, the project's) pass through with their
+ * next step; a 502 (observe_failed) exits as a network failure.
  */
-async function setupLiveKey(options: { content: boolean; rotate: boolean; workspace?: string }, json: boolean, out: Out, say: Say): Promise<void> {
+async function setupLiveKey(options: { content: boolean; rotate: boolean; workspace?: string; project?: string }, json: boolean, out: Out, say: Say): Promise<void> {
   const dir = process.cwd();
   agentFolder(dir);
   const { token, url } = signedIn();
   const { file, lines, before } = dotenvFile(dir);
   const workspace = options.workspace ?? (before.get(WORKSPACE_ENV) || undefined);
+  const project = options.project ?? (before.get(PROJECT_ENV) || undefined);
   const unsupported = (warnings: string[], said = "") => {
     const stop = new Stop("live_unsupported", `flow.engineer does not make live keys yet, so none was made${said ? ` (${said.replace(/\.$/, "")})` : ""}.`, undefined, EXIT.refused);
     stop.warnings = warnings;
@@ -678,10 +735,11 @@ async function setupLiveKey(options: { content: boolean; rotate: boolean; worksp
   let answer: LiveSetupAnswer;
   try {
     answer = await setupLive(url, token, {
-      live: true, content: options.content, name: agentName(dir), ...(workspace ? { workspace } : {}), rotate: options.rotate ? ["flow_live_key"] : false,
+      live: true, content: options.content, name: agentName(dir), ...(workspace ? { workspace } : {}), ...(project ? { project } : {}), rotate: options.rotate ? ["flow_live_key"] : false,
       hostname: hostname(), channels: [], have: [...Object.values(SETUP_ENV), ...MODEL_KEY_NAMES],
     });
   } catch (error) {
+    if (error instanceof LoginRefused && project && (error.code === "project_not_found" || error.code === "not_a_member")) throw projectRefused(error, project, options.project !== undefined);
     if (error instanceof LoginRefused && error.status === 400 && error.code === "invalid_request" && options.rotate) throw unsupported(warningsOf(error.fields), error.message);
     if (error instanceof LoginRefused && error.status === 502) {
       const stop = new Stop(error.code, `${error.message} No key was made; try again in a minute.`, error.next, EXIT.network);
@@ -699,9 +757,11 @@ async function setupLiveKey(options: { content: boolean; rotate: boolean; worksp
   const textMode = key.text ?? (key.content ? "raw" : "deidentified");
   const idle = typeof key.idle_days === "number" ? key.idle_days : 7;
   const revoke = key.kid ? `${RUN} keys revoke ${key.kid}` : `${RUN} keys`;
-  const next = answer.next?.length ? answer.next : LIVE_NEXT;
+  const next = answer.next?.length ? answer.next : answer.read === false ? [`${RUN} keys grant read`] : LIVE_NEXT;
   const space = typeof answer.workspace_id === "string" && answer.workspace_id ? { id: answer.workspace_id, name: answer.workspace_name ?? null } : null;
   const checklist = Array.isArray(key.checklist) ? key.checklist : [];
+  // An older flow.engineer's member key: everything but reading production until the owner grants read.
+  const reads = answer.read !== false;
   const stopped = Array.isArray(answer.stopped) ? answer.stopped.filter((k): k is string => typeof k === "string") : [];
   const advisory = advisoryLines(answer.advisory);
   if (json) {
@@ -712,6 +772,7 @@ async function setupLiveKey(options: { content: boolean; rotate: boolean; worksp
       },
       text_mode: textMode, env_written: { ".env": written }, rotated: options.rotate, stopped, workspace: space, agent: answer.agent_id ?? null, flow_agent_id: answer.flow_agent_id ?? null,
       minted: answer.minted ?? [], advisory: { default: advisory[0], ask_user: advisory[1], critical: advisory[2] }, revoke, next, warnings,
+      read: reads, project: projectOf(fields) ?? null,
     });
   }
   say("In .env:");
@@ -723,7 +784,9 @@ async function setupLiveKey(options: { content: boolean; rotate: boolean; worksp
     say("What it can do:");
     for (const line of checklistLines(checklist)) say(line);
   } else if (key.scopes?.length) say(`Scopes: ${key.scopes.join(", ")}`);
-  say(`Production reads (${RUN} conversations --environment production, ${RUN} insights) use it.`);
+  say(reads
+    ? `Production reads (${RUN} conversations --environment production, ${RUN} insights) use it.`
+    : `It does not read production yet: reading production (${RUN} conversations --environment production, ${RUN} insights) needs the workspace owner's grant${answer.next?.length ? "; Next below asks for it" : ` (${RUN} keys grant read)`}.`);
   say(`It stops working ${key.expires_at ? `at ${key.expires_at}, 30 days after it was made,` : "30 days after it was made"} or after ${idle} days unused: then run ${RUN} setup --live again.`);
   if (stopped.length) say(`It replaced the agent's earlier live ${stopped.length === 1 ? "key" : "keys"} ${stopped.join(", ")}: ${stopped.length === 1 ? "it" : "they"} stopped working now.`);
   else if (options.rotate) say("The agent's earlier live keys stopped working now.");
@@ -968,20 +1031,31 @@ async function setupEnv(options: SetupOptions, json: boolean, out: Out, say: Say
   const name = agentName(dir);
   const all = options.rotate.includes("all");
   const rotated = new Set(all ? Object.values(ROTATE).filter(Boolean) : options.rotate.map((k) => ROTATE[k]!));
+  // The project: --project (flow projects use), else the one an earlier setup kept in .env.
+  const envProject = before.get(PROJECT_ENV) || undefined;
+  const project = options.project ?? envProject;
+  // Another project than .env's: everything setup wrote there is the other project's, so this one's
+  // keys are made (named as not had, with nothing rotated: the other folders of this project keep
+  // theirs) and take its place; the other project's workspace and address are not sent.
+  const switching = options.project !== undefined && options.project !== envProject;
   // The workspace asked for: --workspace, else the one an earlier --workspace kept in .env.
-  const workspace = options.workspace ?? (before.get(WORKSPACE_ENV) || undefined);
+  const workspace = options.workspace ?? (switching ? undefined : before.get(WORKSPACE_ENV) || undefined);
   // Another workspace: the cloud and traces keys in .env are the old one's, so they are made again
   // there (Messaging's key and FLOW_KEY are not bound to a workspace).
-  const moving = movesWorkspace(options.workspace, (n) => before.get(n));
+  const moving = !switching && movesWorkspace(options.workspace, (n) => before.get(n));
   if (moving) for (const field of ["cloud_key", "traces_key"]) rotated.add(field);
   const rotatedEnv = new Set([...rotated].map((field) => (field === "flow_key" ? FLOW_KEY : SETUP_ENV[field as keyof typeof SETUP_ENV])));
   // An empty value (`cp .env.example .env`) is missing: the server mints it. A model key counts in
   // the shell too (npm start reads both): FLOW_KEY is made only when it is not named as had, and
   // the trial model credit is given only when no provider key is.
-  const have = [
-    ...Object.values(SETUP_ENV).filter((n) => n !== SETUP_ENV.try_url && before.get(n)),
-    ...MODEL_KEY_NAMES.filter((n) => before.get(n) || process.env[n]?.trim()),
-  ].filter((n) => !rotatedEnv.has(n));
+  const have = (switching
+    ? MODEL_KEY_NAMES.filter((n) => n !== FLOW_KEY && (before.get(n) || process.env[n]?.trim()))
+    : [
+      ...Object.values(SETUP_ENV).filter((n) => n !== SETUP_ENV.try_url && before.get(n)),
+      ...MODEL_KEY_NAMES.filter((n) => before.get(n) || process.env[n]?.trim()),
+    ]).filter((n) => !rotatedEnv.has(n));
+  // Switching, every value setup gives replaces the other project's but a provider key of the owner's.
+  const switched = (n: string) => switching && (n === FLOW_KEY || !MODEL_KEY_NAMES.includes(n));
   // Dropping a key's name from `have` makes it again; `rotate` names them too, so the server replaces
   // (and, for FLOW_KEY, ends) the old one rather than adding a second.
   const rotate = all ? true : rotated.size ? [...rotated] : undefined;
@@ -989,20 +1063,26 @@ async function setupEnv(options: SetupOptions, json: boolean, out: Out, say: Say
   // FLOW_FRAMEWORK_TRY_URL is one channel's page: link's channel when it is open, else the server's (Telegram's).
   const withTryUrl = (fields: Record<string, unknown>): Record<string, unknown> => {
     const code = fields.join_code;
-    // The workspace the answer put the agent in, kept only when one was asked for.
+    // The workspace the answer put the agent in, kept only when one was asked for (or, with a
+    // project, its workspace in place of the one .env kept).
     if (workspace !== undefined && typeof fields.workspace_id === "string" && fields.workspace_id) fields = { ...fields, [WORKSPACE_FIELD]: fields.workspace_id };
+    else if (before.get(WORKSPACE_ENV) && projectOf(fields)?.workspace?.id) fields = { ...fields, [WORKSPACE_FIELD]: projectOf(fields)!.workspace.id };
     if (!forLink || typeof fields[`${forLink.channel}_sender`] !== "string" || typeof code !== "string" || !code) return fields;
     const pages = fields.try_urls as Record<string, unknown> | undefined;
     const page = typeof pages?.[forLink.channel] === "string" ? (pages[forLink.channel] as string) : tryLink(url, code, forLink.channel);
     return { ...fields, try_url: page };
   };
-  const chosenPage = (n: string) => (forLink !== undefined && n === SETUP_ENV.try_url) || n === WORKSPACE_ENV;
+  const chosenPage = (n: string) => (forLink !== undefined && n === SETUP_ENV.try_url) || n === WORKSPACE_ENV || n === PROJECT_ENV;
   let answer: SetupAnswer;
   // For link: the server's refusal when Messaging's part came (a join code) and only observe's failed.
   let observeFailed: { why: string; fix: string | undefined } | undefined;
   try {
     // Every channel: each comes back with its shared sender only while it is open.
-    answer = await setup(url, token, { name, hostname: hostname(), channels: [...CHANNELS], have, ...(before.get(SETUP_ENV.traces_url) ? { traces_url: before.get(SETUP_ENV.traces_url)! } : {}), ...(workspace !== undefined ? { workspace } : {}), ...(rotate ? { rotate } : {}), ...(rotateNow ? { rotate_now: true as const } : {}) });
+    // ambiguous "refuse": a name two projects share is said with both, never guessed (an older server ignores it).
+    answer = await setup(url, token, {
+      name, hostname: hostname(), channels: [...CHANNELS], have, ...(before.get(SETUP_ENV.traces_url) && !switching ? { traces_url: before.get(SETUP_ENV.traces_url)! } : {}),
+      ...(workspace !== undefined ? { workspace } : {}), ...(rotate ? { rotate } : {}), ...(rotateNow ? { rotate_now: true as const } : {}), ...(project ? { project } : {}), ambiguous: "refuse",
+    });
   } catch (error) {
     // Texting needs only Messaging's part, so link goes on without observe's (traces and the test
     // cloud) and says what is missing; setup alone, whose job is both, still stops.
@@ -1011,9 +1091,10 @@ async function setupEnv(options: SetupOptions, json: boolean, out: Out, say: Say
       answer = rest as unknown as SetupAnswer;
       observeFailed = { why: typeof why === "string" && why ? why : error.message, fix: typeof fix === "string" && fix ? fix : error.next };
     } else {
+      if (error instanceof LoginRefused && project && (error.code === "project_not_found" || error.code === "not_a_member")) throw projectRefused(error, project, options.project !== undefined);
       // The keys minted anyway are not shown again, so whatever the error carries goes into .env first.
       if (error instanceof LoginRefused) {
-      const written = writeEnv(file, lines, before, envEntries(withTryUrl(error.fields)), (n) => options.replace || rotatedEnv.has(n) || chosenPage(n) || n === SETUP_ENV.traces_url || (typeof error.fields.traces_url === "string" && before.get(SETUP_ENV.traces_url) !== error.fields.traces_url && (n === SETUP_ENV.cloud_key || n === SETUP_ENV.traces_key)));
+      const written = writeEnv(file, lines, before, envEntries(withTryUrl(error.fields)), (n) => options.replace || switched(n) || rotatedEnv.has(n) || chosenPage(n) || n === SETUP_ENV.traces_url || (typeof error.fields.traces_url === "string" && before.get(SETUP_ENV.traces_url) !== error.fields.traces_url && (n === SETUP_ENV.cloud_key || n === SETUP_ENV.traces_key)));
         if (written.some((w) => w.action === "added" || w.action === "replaced")) say(`Kept in .env before the error: ${written.map((w) => `${w.name} ${w.action}`).join(", ")}.`);
       }
       throw error;
@@ -1021,14 +1102,34 @@ async function setupEnv(options: SetupOptions, json: boolean, out: Out, say: Say
   }
   const fields = answer as unknown as Record<string, unknown>;
   const warnings = warningsOf(fields);
+  const answered = projectOf(fields);
+  // A project asked for by id that the answer does not name: an older flow.engineer, which found the
+  // agent by name. Its keys may be another project's, so nothing is written.
+  if (options.project !== undefined && answered?.id !== options.project) {
+    const stop = new Stop("project_unsupported", `flow.engineer did not set up project ${options.project}${answered ? ` (it answered ${answered.id})` : " (an older server, which finds the agent by name)"}, so nothing was written to .env.`, undefined, EXIT.refused);
+    stop.warnings = warnings;
+    throw stop;
+  }
   const had = new Map(before);
+  // Switching to a project in the default region: an address .env kept for the other one's keys goes.
+  if (switching && typeof answer.traces_url !== "string" && before.get(SETUP_ENV.traces_url)) {
+    lines.splice(lines.findIndex((line) => ENV_LINE.exec(line)?.[1] === SETUP_ENV.traces_url), 1);
+    before.delete(SETUP_ENV.traces_url);
+  }
   // --replace takes every new value but a model key: only --rotate key replaces FLOW_KEY.
   // An address in the answer that is not the one .env holds says these keys were made in another region than the
   // ones in .env (a workspace that moved): the old region's cloud and traces keys do not work at the new address, so
   // the new ones replace them. Once .env holds the address, a rerun keeps its keys as for any other.
   const otherRegion = typeof answer.traces_url === "string" && before.get(SETUP_ENV.traces_url) !== answer.traces_url;
   const regionKey = (n: string) => otherRegion && (n === SETUP_ENV.cloud_key || n === SETUP_ENV.traces_key);
-  const written = writeEnv(file, lines, before, envEntries(withTryUrl(fields)), (n) => rotatedEnv.has(n) || (options.replace && !MODEL_KEY_NAMES.includes(n)) || chosenPage(n) || regionKey(n) || n === SETUP_ENV.traces_url);
+  const written = writeEnv(file, lines, before, envEntries(withTryUrl(fields)), (n) => rotatedEnv.has(n) || switched(n) || (options.replace && !MODEL_KEY_NAMES.includes(n)) || chosenPage(n) || regionKey(n) || n === SETUP_ENV.traces_url);
+  // A folder moved to another project: what setup does not write is still the other project's.
+  if (switching && (envProject || had.get(SETUP_ENV.messaging_key))) {
+    const other = envProject ?? "the project it was on";
+    const files = (["staging", "production"] as const).filter((e) => [...dotenvFile(dir, ENV_FILES[e]).before].some(([n, v]) => v && (n === SETUP_ENV.messaging_key || SENDER_NAME.test(n))));
+    if (files.length) warnings.push(`${files.map((e) => ENV_FILES[e]).join(" and ")} still ${files.length === 1 ? "holds" : "hold"} the lines of ${other}: choose this project's with ${RUN} lines use <line> --env ${files.join("|")}.`);
+    if (had.get(LIVE_ENV)) warnings.push(`${LIVE_ENV} in .env is still ${other}'s: ${RUN} setup --live makes this project's.`);
+  }
   // An older flow.engineer ignores the field and sets the agent up in the personal workspace.
   if (workspace !== undefined && !observeFailed && (typeof answer.workspace_id !== "string" || !answer.workspace_id)) {
     const stop = new Stop("workspace_unsupported", "flow.engineer does not support --workspace yet; the agent was set up in your personal workspace.", undefined, EXIT.refused);
@@ -1085,6 +1186,8 @@ async function setupEnv(options: SetupOptions, json: boolean, out: Out, say: Say
       // the older name of the same object, kept for a release.
       account_trial: trial, trial, model_key: model.report,
       workspace: typeof answer.workspace_id === "string" && answer.workspace_id ? { id: answer.workspace_id, name: answer.workspace_name ?? null } : null,
+      // The observe project the keys are for (FLOW_FRAMEWORK_PROJECT); null from an older server.
+      project: answered ? { id: answered.id, name: answered.name ?? null, workspace: answered.workspace ?? null } : null,
       // FLOW_KEY's state, never its value: made in this call, with its id, mode and scopes.
       flow_key: { set: Boolean(before.get(FLOW_KEY) || process.env[FLOW_KEY]?.trim()), minted: flowKey?.minted === true,
         ...(flowKey?.minted ? { kid: flowKey.kid ?? null, mode: flowKey.mode ?? null, scopes: flowKey.scopes ?? [], previous_expires_at: flowKey.previous_expires_at ?? null } : {}) },
@@ -1095,7 +1198,8 @@ async function setupEnv(options: SetupOptions, json: boolean, out: Out, say: Say
   say(answer.agent_id ? `Agent ${answer.agent_id}. In .env:` : "In .env:");
   for (const w of written) say(`  ${w.name}=${w.value}  ${w.action}${w.action === "kept" ? (w.name === FLOW_KEY ? " (--rotate key makes a new one)" : " (yours differs; --replace takes the new one)") : ""}`);
   if (previous) say(previous);
-  if (answer.workspace_id) say(`Workspace: ${answer.workspace_name ? `${answer.workspace_name} (${answer.workspace_id})` : answer.workspace_id}`);
+  if (answered) say(`Project: ${projectLine(answered)}`);
+  else if (answer.workspace_id) say(`Workspace: ${answer.workspace_name ? `${answer.workspace_name} (${answer.workspace_id})` : answer.workspace_id}`);
   if (answer.dashboard_url) say(`Its dashboard: ${answer.dashboard_url}`);
   // Said by link instead, once, with its link.
   if (!forLink) say(model.line);
@@ -1181,16 +1285,16 @@ function objectField<T>(fields: Record<string, unknown>, name: string): T | unde
  */
 function envEntries(fields: Record<string, unknown>): Array<[string, unknown]> {
   const entries: Array<[string, unknown]> = Object.entries(SETUP_ENV).map(([field, envName]) => [envName, fields[field]]);
-  entries.push([WORKSPACE_ENV, fields[WORKSPACE_FIELD]]);
+  entries.push([WORKSPACE_ENV, fields[WORKSPACE_FIELD]], [PROJECT_ENV, projectOf(fields)?.id]);
   const key = objectField<SetupAnswer["flow_key"]>(fields, "flow_key");
   if ((key?.env ?? FLOW_KEY) === FLOW_KEY && typeof key?.value === "string") entries.push([FLOW_KEY, key.value]);
   return entries;
 }
 
-type Written = { name: string; action: "added" | "unchanged" | "kept" | "replaced"; value: string };
+export type Written = { name: string; action: "added" | "unchanged" | "kept" | "replaced"; value: string };
 
 /** Merges the entries into .env's lines and writes the file (mode 0600) when anything changed; `replace(name)` says when a value there gives way. */
-function writeEnv(file: string, lines: string[], before: Map<string, string>, entries: Array<[string, unknown]>, replace: (name: string) => boolean): Written[] {
+export function writeEnv(file: string, lines: string[], before: Map<string, string>, entries: Array<[string, unknown]>, replace: (name: string) => boolean): Written[] {
   const written: Written[] = [];
   for (const [envName, value] of entries) {
     if (typeof value !== "string" || !value) continue;
@@ -1260,7 +1364,8 @@ async function status(json: boolean, out: Out, say: Say): Promise<void> {
         const name = agentName(process.cwd());
         const have = [...Object.values(SETUP_ENV).filter((n) => n !== SETUP_ENV.try_url), ...MODEL_KEY_NAMES];
         const workspace = value(WORKSPACE_ENV);
-        server = await setup(url, current.token, { name, hostname: hostname(), channels: [...CHANNELS], have, ...(workspace ? { workspace } : {}) });
+        const project = value(PROJECT_ENV);
+        server = await setup(url, current.token, { name, hostname: hostname(), channels: [...CHANNELS], have, ...(workspace ? { workspace } : {}), ...(project ? { project } : {}) });
       }
     } catch {
       // Signed out on the server, or not reachable: status says what it can from here.
@@ -1287,9 +1392,15 @@ async function status(json: boolean, out: Out, say: Say): Promise<void> {
   ];
   const workspace = value(WORKSPACE_ENV) || "personal";
   const plans = plansNext(Object.fromEntries(CHANNELS.map((c) => [c, channels[c]!.trial])));
-  if (json) out({ model_key: model.report, flow_key: { set: Boolean(value(FLOW_KEY)) }, workspace, signed_in: account ? { email: account.email, account: account.account } : false, join_code: joinCode, messaging_key: Boolean(value(SETUP_ENV.messaging_key)), channels, deployed, next, plans: plans ?? null });
+  // The project .env names, with its name and workspace when flow.engineer said them just now.
+  const projectId = value(PROJECT_ENV);
+  const named = projectOf(fields);
+  const project = projectId ? { id: projectId, name: named?.id === projectId ? named.name ?? null : null, workspace: named?.id === projectId ? named.workspace ?? null : null } : null;
+  const environments = envLines(process.cwd());
+  if (json) out({ model_key: model.report, flow_key: { set: Boolean(value(FLOW_KEY)) }, workspace, signed_in: account ? { email: account.email, account: account.account } : false, join_code: joinCode, messaging_key: Boolean(value(SETUP_ENV.messaging_key)), channels, deployed, next, plans: plans ?? null, project, environments });
   if (model.report.env && model.report.env !== FLOW_KEY) say(value(FLOW_KEY) ? `${FLOW_KEY} is set.` : `${FLOW_KEY}: not set yet (${RUN} setup writes it).`);
   say(model.line);
+  say(project ? `Project: ${projectLine({ id: project.id, name: project.name ?? "", workspace: project.workspace ?? { id: "", name: "" } })}` : `Project: none in .env yet (${RUN} setup or ${RUN} projects use <id> writes ${PROJECT_ENV})`);
   say(`Workspace: ${workspace}`);
   say(account ? `Signed in as ${account.email}.` : current ? "Not signed in here (or flow.engineer could not be reached)." : "Not signed in.");
   for (const c of CHANNELS) {
@@ -1298,9 +1409,41 @@ async function status(json: boolean, out: Out, say: Say): Promise<void> {
     const now = open === null ? "" : open ? "; open now" : "; not open yet";
     say(`${CHANNEL_NAME[c]}: ${c === "telegram" ? `Flow Messaging key ${where}` : `sender ${where}`}${now}${trialNote(trial ?? undefined)}`);
   }
+  for (const e of Object.keys(ENV_FILES) as EnvName[]) say(envLineText(e, environments[e]));
   if (next.length) say(`Next: ${next.join(", then ")}`);
   if (plans) say(`Next: ${plans.message}`);
   say(deployed.length ? `Deployed from this folder to ${deployed.join(" and ")}: ${RUN} deploy status shows what is live.` : DEPLOY_HINT);
+}
+
+/** What one environment's file sets for Messaging: each channel's sender, and the key's mode (never its value). */
+interface EnvLines {
+  file: string;
+  exists: boolean;
+  senders: Record<string, string>;
+  /** live (fk_live_: the project's own lines), test (fk_test_: Flow's shared lines), set (another value), or null. */
+  messaging_key: "live" | "test" | "set" | null;
+}
+
+/** Each environment's file as status reads it (.env for local, .env.staging, .env.production). */
+export function envLines(dir: string): Record<EnvName, EnvLines> {
+  return Object.fromEntries((Object.keys(ENV_FILES) as EnvName[]).map((e) => {
+    const { file, before } = dotenvFile(dir, ENV_FILES[e]);
+    const key = before.get(SETUP_ENV.messaging_key);
+    return [e, {
+      file: ENV_FILES[e], exists: existsSync(file),
+      senders: Object.fromEntries([...before].filter(([n, v]) => v && SENDER_NAME.test(n))),
+      messaging_key: !key ? null : key.startsWith("fk_live_") ? "live" : key.startsWith("fk_test_") ? "test" : "set",
+    }];
+  })) as Record<EnvName, EnvLines>;
+}
+
+/** "Lines in staging (.env.staging): FLOW_MESSAGING_IMESSAGE_SENDER=snd_..., live Messaging key" */
+function envLineText(e: EnvName, l: EnvLines): string {
+  const head = `Lines in ${e} (${l.file}): `;
+  if (!l.exists) return `${head}no such file${e === "local" ? "" : `, so deploy sends .env's (${RUN} lines use <line> --env ${e} chooses one)`}`;
+  const senders = Object.entries(l.senders).map(([n, v]) => `${n}=${v}`);
+  const key = l.messaging_key ? `${l.messaging_key === "set" ? "a" : `a ${l.messaging_key}`} Messaging key` : "no Messaging key";
+  return `${head}${senders.length ? senders.join(", ") : "no sender"}, ${key}`;
 }
 
 /**
