@@ -48,10 +48,14 @@ export interface FlowEvent {
 /** @deprecated Renamed {@link FlowEvent} with the package (formerly chinwag). */
 export type ChinwagEvent = FlowEvent;
 
-/** A place events go. `context` asks for `turn.context`; without it the person's record is not sent. */
+/**
+ * A place events go. `context` asks for `turn.context`; without it the person's record is not sent.
+ * `calls` asks for each model call whole: `request` and `response` on `model.call`, left out otherwise.
+ */
 export interface EventSink {
   (event: FlowEvent): void;
   context?: boolean;
+  calls?: boolean;
 }
 
 /** One JSON line per event, to a file. */
@@ -63,9 +67,12 @@ export function jsonlSink(path: string): EventSink {
 export function emitter(sinks: EventSink[], runner?: string) {
   return (conversationId: string, type: FlowEvent["type"], detail: Record<string, unknown> = {}) => {
     const event: FlowEvent = { type, conversationId, at: Date.now(), ...(runner ? { runner } : {}), ...detail };
+    // A model call whole (its request and response) only for a sink that asks for it: the body is large.
+    const { request: _request, response: _response, ...light } = event;
+    const lean = "request" in event || "response" in event ? (light as FlowEvent) : event;
     for (const sink of sinks) {
       try {
-        sink(event);
+        sink(sink.calls ? event : lean);
       } catch (error) {
         log("WARNING", "flow: an event sink failed:", error);
       }

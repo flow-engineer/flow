@@ -6,18 +6,17 @@ Every release's changes, and a **Migration notes** section for each ([docs/relea
 
 ### New
 
-- **A model call's event carries the call whole.** With `openAICompatible` and `flowModel`, each `model.call` event
-  now has `request` (the body the model's server received: system prompt, history, tools and settings as sent),
+- **A model call's event can carry the call whole.** With `openAICompatible` and `flowModel`, each `model.call` event
+  sent to a sink that asks for it (`calls: true` on the `EventSink`, as `context` asks for `turn.context`) has `request` (the body the model's server received: system prompt, history, tools and settings as sent),
   `response` (`text`, `toolCalls`, `finishReason`, `reasoning` and `reasoningDetails` when the provider shows its
-  thinking, and the provider's `id`) and `step` (the step of the turn), so an event sink can keep every call for a
-  training set or an audit. `ModelResponse` has the same optional fields (`request`, `id`, `finishReason`,
+  thinking, and the provider's `id`), so it can keep every call for a training set or an audit; every sink gets
+  `step` (the step of the turn). `ModelResponse` has the same optional fields (`request`, `id`, `finishReason`,
   `reasoning`, `reasoningDetails`); a model of your own that leaves `request` out adds nothing to the event. The
   model's reasoning was dropped before. Traces export none of it. The body holds any photo, PDF or video as base64.
 
 ### Migration notes
 
-- Nothing to change. A sink that writes whole events (`jsonlSink`) now writes each call's request too: filter out
-  `request` and `response` if a file should stay small.
+- Nothing to change: a sink gets the call whole only when it sets `calls: true`.
 
 ## 0.22.0 (12 Dec 2026)
 
