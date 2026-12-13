@@ -138,7 +138,7 @@ export function openAICompatible(options: OpenAICompatibleOptions = {}): Model {
     async complete(request: ModelRequest): Promise<ModelResponse> {
       const params = {
         model,
-        temperature: options.temperature,
+        ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
         ...(options.maxTokens ? { max_tokens: options.maxTokens } : {}),
         ...(options.reasoning ? ({ reasoning: { effort: options.reasoning } } as Record<string, unknown>) : {}),
         messages: caches ? withCacheMarkers(request.system, request.stableSystem, request.messages.map(toWire)) : [{ role: "system" as const, content: request.system }, ...request.messages.map(toWire)],
@@ -151,11 +151,12 @@ export function openAICompatible(options: OpenAICompatibleOptions = {}): Model {
       try {
         if (!streams) {
           const completion = await client.chat.completions.create(params, { signal: request.signal, headers: testSessionHeader(baseURL) });
-          return responseOf(completion);
+          return { ...responseOf(completion), request: params };
         }
         return await timings.run(attempts, async () => {
-          const stream = await client.chat.completions.create({ ...params, stream: true, stream_options: { include_usage: true } }, { signal: request.signal, headers: testSessionHeader(baseURL) });
-          return await collect(stream, began, attempts);
+          const body = { ...params, stream: true as const, stream_options: { include_usage: true } };
+          const stream = await client.chat.completions.create(body, { signal: request.signal, headers: testSessionHeader(baseURL) });
+          return { ...(await collect(stream, began, attempts)), request: body };
         });
       } catch (error) {
         throw flowError(error) ?? error;
@@ -227,8 +228,11 @@ function serverTimingMs(header: string | null, name: string): number {
 }
 
 function responseOf(completion: OpenAI.Chat.ChatCompletion): ModelResponse {
-  const message = completion.choices[0]?.message;
+  const message = completion.choices[0]?.message as (OpenAI.Chat.ChatCompletionMessage & { reasoning?: unknown; reasoning_details?: unknown }) | undefined;
   return {
+    ...thinking(typeof message?.reasoning === "string" ? message.reasoning : "", Array.isArray(message?.reasoning_details) ? message.reasoning_details : []),
+    ...(completion.id ? { id: completion.id } : {}),
+    ...(completion.choices[0]?.finish_reason ? { finishReason: completion.choices[0].finish_reason } : {}),
     text: message?.content?.trim() || null,
     toolCalls: (message?.tool_calls ?? [])
       .filter((call) => call.type === "function")
@@ -238,9 +242,18 @@ function responseOf(completion: OpenAI.Chat.ChatCompletion): ModelResponse {
   };
 }
 
+/** The model's thinking, when the provider showed any: its text, and the provider's own pieces of it (some are encrypted). */
+function thinking(reasoning: string, details: unknown[]): Pick<ModelResponse, "reasoning" | "reasoningDetails"> {
+  return { ...(reasoning ? { reasoning } : {}), ...(details.length ? { reasoningDetails: details } : {}) };
+}
+
 /** A streamed answer put together, with its time split: queued before the provider began, to the first token, and the rest. */
 async function collect(stream: AsyncIterable<OpenAI.Chat.ChatCompletionChunk>, began: number, attempts: Attempts): Promise<ModelResponse> {
   let text = "";
+  let reasoning = "";
+  const reasoningDetails: unknown[] = [];
+  let id: string | undefined;
+  let finishReason: string | undefined;
   let model: string | undefined;
   let usage: OpenAI.CompletionUsage | undefined;
   const calls: Array<{ id: string; name: string; arguments: string }> = [];
@@ -251,10 +264,14 @@ async function collect(stream: AsyncIterable<OpenAI.Chat.ChatCompletionChunk>, b
     chunks++;
     const at = Date.now();
     if (chunk.model) model = chunk.model;
+    if (chunk.id) id = chunk.id;
     if (chunk.usage) usage = chunk.usage;
-    const delta = chunk.choices?.[0]?.delta as (OpenAI.Chat.ChatCompletionChunk.Choice.Delta & { reasoning?: unknown }) | undefined;
+    if (chunk.choices?.[0]?.finish_reason) finishReason = chunk.choices[0].finish_reason;
+    const delta = chunk.choices?.[0]?.delta as (OpenAI.Chat.ChatCompletionChunk.Choice.Delta & { reasoning?: unknown; reasoning_details?: unknown }) | undefined;
     if (!delta) continue;
     if (delta.content) text += delta.content;
+    if (typeof delta.reasoning === "string") reasoning += delta.reasoning;
+    if (Array.isArray(delta.reasoning_details)) reasoningDetails.push(...delta.reasoning_details);
     for (const call of delta.tool_calls ?? []) {
       const slot = (calls[call.index] ??= { id: "", name: "", arguments: "" });
       if (call.id) slot.id = call.id;
@@ -276,6 +293,9 @@ async function collect(stream: AsyncIterable<OpenAI.Chat.ChatCompletionChunk>, b
     toolCalls: calls.filter(Boolean).map((call) => ({ id: call.id, name: call.name, arguments: call.arguments || "{}" })),
     usage: usage ? { inputTokens: usage.prompt_tokens, outputTokens: usage.completion_tokens, ...costOf(usage), ...cacheOf(usage) } : undefined,
     model,
+    ...thinking(reasoning, reasoningDetails),
+    ...(id ? { id } : {}),
+    ...(finishReason ? { finishReason } : {}),
     timing: { queuedMs, ttftMs: Math.max(0, firstAt - sent - attempts.flowQueueMs), generationMs: Math.max(0, (last || end) - firstAt) },
   };
 }

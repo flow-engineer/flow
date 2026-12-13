@@ -19,6 +19,18 @@ test("the person's messages carry ids the agent can react to", async () => {
   assert.deepEqual(h.out.filter((o) => o.type === "reaction"), [{ type: "reaction", emoji: "👍", messageId: "m1" }]);
 });
 
+test("a model call's event carries the call whole when the model gives it: the body as sent, the answer as it came, and the turn's step", async () => {
+  const h = harness();
+  h.send("c1", "hi");
+  const request = { model: "m", messages: [{ role: "system", content: "You are a test agent." }] };
+  const first = respond(say("Hello!"));
+  (await h.nextCall(0)).answer({ ...first, request, id: "gen_1", finishReason: "tool_calls", reasoning: "Greet them." });
+  await h.agent.conversation("c1")!.whenIdle();
+  const calls = h.events.filter((e) => e.type === "model.call");
+  assert.deepEqual({ step: calls[0].step, request: calls[0].request, response: calls[0].response }, { step: 0, request, response: { id: "gen_1", text: null, toolCalls: first.toolCalls, finishReason: "tool_calls", reasoning: "Greet them." } });
+  assert.ok(calls.slice(1).every((e) => !("request" in e)), "a model that tells nothing more adds nothing");
+});
+
 test("a message that waits for their reply ends the turn: it goes once, with no extra step to send it again", async () => {
   const h = harness([], 50, WHATSAPP, "manual");
   h.send("w1", "hi");
