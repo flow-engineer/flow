@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage } from "node:http";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -214,6 +215,103 @@ test("without content on, traces hold no text: no messages, replies, tool inputs
   for (const key of ["chinwag.user_message", "chinwag.agent_reply", "gen_ai.tool.call.arguments", "gen_ai.tool.call.result"]) assert.ok(!all.includes(key), key);
   assert.ok(all.includes("chinwag.conversation_id"));
   assert.doesNotMatch(JSON.stringify(request.body), /Thursday|thursday/);
+});
+
+/** An OTLP AnyValue as the plain value it holds. */
+function plain(value: any): any {
+  if ("arrayValue" in value) return value.arrayValue.values.map(plain);
+  if ("kvlistValue" in value) return Object.fromEntries(value.kvlistValue.values.map((kv: any) => [kv.key, plain(kv.value)]));
+  if ("intValue" in value) return Number(value.intValue);
+  return Object.values(value)[0];
+}
+
+/** A turn whose first model call was sent a long system prompt, a photo and a tool, and thought before it answered: the chat spans the endpoint got. */
+async function modelCallTurn(content: boolean) {
+  const endpoint = await fakeEndpoint();
+  try {
+    const h = agentFor(endpoint.url, content);
+    const photo = Buffer.from("a photo's bytes");
+    const system = "You are a test agent. ".repeat(3000);
+    const request = {
+      model: "m-1",
+      temperature: 0.3,
+      max_tokens: 900,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: [{ type: "text", text: "Can I move my check-in to Thursday?" }, { type: "image_url", image_url: { url: `data:image/jpeg;base64,${photo.toString("base64")}` } }] },
+      ],
+      tools: [{ type: "function", function: { name: "lookup", description: "Finds a slot.", parameters: { type: "object" } } }],
+    };
+    await h.agent.message({ channel: "sms", from: "+15550100123", message: "Can I move my check-in to Thursday?", messageId: "SM-0" });
+    (await h.nextCall(0)).answer({ ...respond(call("lookup", { day: "thursday" })), request, id: "gen-1", finishReason: "tool_calls", reasoning: "They want Thursday." });
+    (await h.nextCall(1)).answer(respond(call("send_sms", { text: "Done: Thursday at 10:00." })));
+    const sent = await endpoint.next(1);
+    const spans = sent.body.resourceSpans[0].scopeSpans[0].spans.filter((s: any) => s.name.startsWith("chat"));
+    const values = (span: any) => Object.fromEntries(span.attributes.map((a: any) => [a.key, plain(a.value)]));
+    return { body: JSON.stringify(sent.body), calls: spans.map(values), system, request, sha256: createHash("sha256").update(photo).digest("hex"), bytes: photo.length };
+  } finally {
+    endpoint.close();
+  }
+}
+
+test("with content on, a model call's span holds the exact prompt it got, its tools and its answer, as the GenAI conventions name them, unclipped past 32 KB and with media as a hash", async () => {
+  const { body, calls, system, request, sha256, bytes } = await modelCallTurn(true);
+  const first = calls[0];
+  const media = `flow-media:sha256:${sha256}`;
+  assert.equal(first["flow.model.step"], 0);
+  assert.deepEqual(first["gen_ai.system_instructions"], [{ type: "text", content: system }], "the whole system prompt, past 32 KB");
+  assert.deepEqual(first["gen_ai.input.messages"], [{ role: "user", parts: [{ type: "text", content: "Can I move my check-in to Thursday?" }, { type: "uri", modality: "image", mime_type: "image/jpeg", uri: media }] }]);
+  assert.deepEqual(first["gen_ai.tool.definitions"], [{ type: "function", name: "lookup", description: "Finds a slot.", parameters: { type: "object" } }]);
+  const [output] = first["gen_ai.output.messages"];
+  assert.deepEqual(output, { role: "assistant", parts: [{ type: "reasoning", content: "They want Thursday." }, { type: "tool_call", id: output.parts[1].id, name: "lookup", arguments: { day: "thursday" } }], finish_reason: "tool_call" });
+  assert.ok(output.parts[1].id, "the tool call's id");
+  assert.deepEqual(first["gen_ai.response.finish_reasons"], ["tool_call"]);
+  assert.equal(first["gen_ai.response.id"], "gen-1");
+  assert.equal(first["gen_ai.request.model"], "m-1");
+  assert.equal(first["gen_ai.request.temperature"], 0.3);
+  assert.equal(first["gen_ai.request.max_tokens"], 900);
+  const photoless = structuredClone(request);
+  (photoless.messages[1].content as any)[1].image_url.url = media;
+  assert.deepEqual(JSON.parse(first["flow.model.request"]), photoless, "the body as sent, but for the photo");
+  assert.deepEqual(first["flow.model.media"], [{ sha256, mime: "image/jpeg", bytes }]);
+  assert.doesNotMatch(body, /base64,/);
+  assert.equal(calls[1]["gen_ai.input.messages"], undefined, "a model that told nothing more adds nothing");
+});
+
+test("with content off, a model call's span holds no prompt, tools or answer", async () => {
+  const { body, calls } = await modelCallTurn(false);
+  assert.equal(calls[0]["flow.model.step"], 0);
+  for (const key of ["gen_ai.system_instructions", "gen_ai.input.messages", "gen_ai.tool.definitions", "gen_ai.output.messages", "flow.model.request", "flow.model.media", "gen_ai.response.id"]) assert.equal(calls[0][key], undefined, key);
+  assert.doesNotMatch(body, /test agent|Thursday|lookup/);
+});
+
+test("requests are packed by size: whole turns up to 4 MiB each, a turn too big alone in parts, and an attribute past 1 MiB cut", async () => {
+  const endpoint = await fakeEndpoint();
+  try {
+    const t = traces({ url: endpoint.url, key: KEY, content: true, version: "v7" }, { service: "cafe", kindOf: () => "sms" });
+    let at = 1;
+    const turn = (id: string, prompts: string[]) => {
+      t.sink({ type: "turn.start", conversationId: id, at: at++ });
+      prompts.forEach((prompt, step) => t.sink({ type: "model.call", conversationId: id, at: at++, ms: 1, step, request: { model: "m", messages: [{ role: "system", content: prompt }] }, response: { text: "ok", toolCalls: [] } }));
+      t.sink({ type: "turn.end", conversationId: id, at: at++ });
+    };
+    // About 1.8 MB a turn (the prompt twice: as instructions and in the body): two to a request.
+    for (const id of ["a", "b", "c", "d"]) turn(id, [`${id} `.repeat(450_000)]);
+    // Three calls with prompts past 1 MiB: each attribute cut to 1 MiB, the turn in parts.
+    turn("e", [0, 1, 2].map((n) => `${n} `.repeat(800_000)));
+    await t.flush();
+    const sizes = endpoint.requests.map((r) => Buffer.byteLength(JSON.stringify(r.body)));
+    assert.ok(sizes.every((n) => n <= 4 * 1024 * 1024), `sizes ${sizes}`);
+    // a goes as it ends; b and c wait for it and go together; d alone (e does not fit with it); e in three parts.
+    assert.deepEqual(endpoint.requests.map((r) => new Set(r.body.resourceSpans[0].scopeSpans[0].spans.map((s: any) => s.traceId)).size), [1, 2, 1, 1, 1, 1], `sizes ${sizes}`);
+    assert.equal(tracesOf(endpoint).length, 5, "every turn arrived");
+    const chats = endpoint.requests.flatMap((r) => r.body.resourceSpans[0].scopeSpans[0].spans).filter((s: any) => s.name.startsWith("chat"));
+    const cut = chats.at(-1).attributes.find((a: any) => a.key === "gen_ai.system_instructions");
+    assert.ok(Buffer.byteLength(JSON.stringify(cut)) <= 1024 * 1024 && String(cut.value.stringValue).endsWith("… [truncated]"));
+    assert.equal(plain(chats[0].attributes.find((a: any) => a.key === "gen_ai.system_instructions").value)[0].content.length, 900_000, "under the cap, whole");
+  } finally {
+    endpoint.close();
+  }
 });
 
 test("the endpoint refusing traces never touches the conversation, is logged once, and never shows the key", async (t) => {

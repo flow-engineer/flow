@@ -50,7 +50,8 @@ export type ChinwagEvent = FlowEvent;
 
 /**
  * A place events go. `context` asks for `turn.context`; without it the person's record is not sent.
- * `calls` asks for each model call whole: `request` and `response` on `model.call`, left out otherwise.
+ * `calls` gets each model call whole: `request` (the request sent) and `response` (the answer) on
+ * `model.call`, left out otherwise (traces ask for it when they send content).
  */
 export interface EventSink {
   (event: FlowEvent): void;

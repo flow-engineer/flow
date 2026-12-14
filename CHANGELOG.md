@@ -6,17 +6,27 @@ Every release's changes, and a **Migration notes** section for each ([docs/relea
 
 ### New
 
-- **A model call's event can carry the call whole.** With `openAICompatible` and `flowModel`, each `model.call` event
-  sent to a sink that asks for it (`calls: true` on the `EventSink`, as `context` asks for `turn.context`) has `request` (the body the model's server received: system prompt, history, tools and settings as sent),
-  `response` (`text`, `toolCalls`, `finishReason`, `reasoning` and `reasoningDetails` when the provider shows its
-  thinking, and the provider's `id`), so it can keep every call for a training set or an audit; every sink gets
-  `step` (the step of the turn). `ModelResponse` has the same optional fields (`request`, `id`, `finishReason`,
-  `reasoning`, `reasoningDetails`); a model of your own that leaves `request` out adds nothing to the event. The
-  model's reasoning was dropped before. Traces export none of it. The body holds any photo, PDF or video as base64.
+- **Traces with content now carry each model call's full prompt, tools and answer**, so a trace shows the exact
+  prompt the model got at each step. With content on (FLOW_FRAMEWORK_TRACES_CONTENT=1, or under `flow test`), a
+  model call's `chat` span has the OpenTelemetry GenAI attributes `gen_ai.system_instructions`,
+  `gen_ai.input.messages`, `gen_ai.tool.definitions` and `gen_ai.output.messages` (with the model's reasoning and
+  tool calls), `gen_ai.request.*` (model, temperature, max tokens, ...), `gen_ai.response.id` and
+  `gen_ai.response.finish_reasons`, and `flow.model.request`, the request body as sent. A photo, PDF or video in
+  them is `flow-media:sha256:<hex>`, listed in `flow.model.media` with its type and size. Each of these may be up to
+  1 MiB (other content attributes stay at 32 KB); a request to the traces endpoint is packed to about 4 MiB. Every
+  chat span has `flow.model.step`, the step of the turn. Without content, none of it is sent.
+- **A sink can get each model call whole.** With `openAICompatible` and `flowModel`, each `model.call` event sent to
+  a sink with `calls: true` (on the `EventSink`, as `context` asks for `turn.context`) has `request` (the body the
+  model's server received: system prompt, history, tools and settings as sent) and `response` (`text`,
+  `toolCalls`, `finishReason`, `reasoning` and `reasoningDetails` when the provider shows its thinking, and the
+  provider's `id`); every sink gets `step`. `ModelResponse` has the same optional fields (`request`, `id`,
+  `finishReason`, `reasoning`, `reasoningDetails`); a model of your own that leaves `request` out adds nothing. The
+  body holds any photo, PDF or video as base64.
 
 ### Migration notes
 
-- Nothing to change: a sink gets the call whole only when it sets `calls: true`.
+- Nothing to change: a sink gets the call whole only when it sets `calls: true`. A traces endpoint that keeps
+  content gets more of it per model call.
 
 ## 0.22.0 (12 Dec 2026)
 

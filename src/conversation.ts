@@ -2876,7 +2876,8 @@ export function queuedByOf(value: unknown): QueuedBy | undefined {
 /**
  * The call whole on its model.call event, when the model told it (ModelResponse's `request`): the
  * body as sent, the answer as it came (text, tool calls, finish reason, reasoning, the provider's id),
- * and the turn's step it was. Only a sink with `calls` gets `request` and `response` (events.ts); traces read neither.
+ * and the turn's step it was. Only a sink with `calls` gets `request` and `response` (events.ts): traces
+ * with content on, for the model call's span.
  */
 function exchange(response: ModelResponse, step: number): Record<string, unknown> {
   if (!response.request) return {};
