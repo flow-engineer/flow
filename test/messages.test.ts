@@ -6,6 +6,7 @@ import { z } from "zod";
 import { defaultHistoryTokens } from "../src/agent.ts";
 import { withCacheMarkers } from "../src/model.ts";
 import { tool } from "../src/index.ts";
+import type { FlowEvent } from "../src/index.ts";
 import { SMS, WEB, WHATSAPP, call, harness, last, multi, respond, say, users } from "./helpers.ts";
 
 test("the person's messages carry ids the agent can react to", async () => {
@@ -17,6 +18,21 @@ test("the person's messages carry ids the agent can react to", async () => {
   first.answer(respond(call("react", { message_id: "m1", emoji: "👍" })));
   await h.agent.conversation("c1")!.whenIdle();
   assert.deepEqual(h.out.filter((o) => o.type === "reaction"), [{ type: "reaction", emoji: "👍", messageId: "m1" }]);
+});
+
+test("a model call's event carries the call whole to a sink that asks for it (the body as sent, the answer as it came), and the turn's step to every sink", async () => {
+  const whole: FlowEvent[] = [];
+  const h = harness([], 50, WEB, "auto", [Object.assign((e: FlowEvent) => void whole.push(e), { calls: true })]);
+  h.send("c1", "hi");
+  const request = { model: "m", messages: [{ role: "system", content: "You are a test agent." }] };
+  const first = respond(say("Hello!"));
+  (await h.nextCall(0)).answer({ ...first, request, id: "gen_1", finishReason: "tool_calls", reasoning: "Greet them." });
+  await h.agent.conversation("c1")!.whenIdle();
+  const calls = whole.filter((e) => e.type === "model.call");
+  assert.deepEqual({ step: calls[0].step, request: calls[0].request, response: calls[0].response }, { step: 0, request, response: { id: "gen_1", text: null, toolCalls: first.toolCalls, finishReason: "tool_calls", reasoning: "Greet them." } });
+  assert.ok(calls.slice(1).every((e) => !("request" in e)), "a model that tells nothing more adds nothing");
+  const plain = h.events.find((e) => e.type === "model.call")!;
+  assert.ok(plain.step === 0 && !("request" in plain) && !("response" in plain), "a sink that did not ask gets neither");
 });
 
 test("a message that waits for their reply ends the turn: it goes once, with no extra step to send it again", async () => {

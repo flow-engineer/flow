@@ -37,6 +37,19 @@
 // each button's type and text) and `values` (JSON: `header` and `body`, the values in send order),
 // so an endpoint can draw it as the template it was. An undeclared template's reply is its name.
 //
+// A model call's span (`chat <model>`) holds, with content on, the exchange whole, so the trace shows
+// the exact prompt the model got at each step: the OpenTelemetry GenAI conventions'
+// `gen_ai.system_instructions`, `gen_ai.input.messages`, `gen_ai.tool.definitions` and
+// `gen_ai.output.messages` (its reasoning as `reasoning` parts, its tool calls as `tool_call` parts),
+// as structured values (AnyValue), with `gen_ai.request.*` (model, temperature, max tokens, ...),
+// `gen_ai.response.id` and `gen_ai.response.finish_reasons`; and `flow.model.request`, the body the
+// model's server received as JSON, since the conventions' shapes do not keep every detail of it. Each
+// photo, PDF or video in them (a base64 data: URL) is `flow-media:sha256:<hex>` instead, listed in
+// `flow.model.media` ({sha256, mime, bytes}). Each of these has its own cap, MAX_CALL bytes, past
+// which it goes as its JSON text, cut. `flow.model.step` (the step of the turn) goes either way.
+// Requests are packed by size as well as by turns (MAX_REQUEST), so one stays well under the
+// endpoint's limits.
+//
 // The resource's `service.version` is the agent's version (agentVersion below), with no setting:
 // the same label `flow test` keeps with its session and `flow deploy` with the deploy, so a reply
 // can be matched to the code that wrote it.
@@ -59,7 +72,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -81,11 +94,15 @@ export interface TracesOptions {
 const MAX_QUEUED = 512;
 /** Turns per request. */
 const BATCH = 64;
+/** A request's JSON past this many bytes takes no more turns (a turn bigger alone goes in parts, a span at least per request). */
+const MAX_REQUEST = 4 * 1024 * 1024;
 const TIMEOUT_MS = 10_000;
 /** A request body past this many bytes goes gzipped (OTLP/HTTP's Content-Encoding: gzip): a batch with content is mostly text. */
 const GZIP_OVER = 64 * 1024;
 /** The cap per content attribute. */
 const MAX_TEXT = 32 * 1024;
+/** The cap per model call attribute (a prompt, its tools, the answer, the request body), as serialized: a prompt is often 40 to 80 KB. */
+const MAX_CALL = 1024 * 1024;
 /** Send spans remembered by the platform's message id, for a delivery failure heard later; past this the oldest goes. */
 const MAX_SENDS = 4096;
 
@@ -221,7 +238,7 @@ export function traces(options: TracesOptions, agent: TracedAgent): Traces {
   const waiting = new Map<string, { inbound: Inbound[]; spans: Array<(turn: Turn) => Span> }>();
   /** Send spans by the platform's message id: where a failure the channel reports later goes. */
   const sends = new Map<string, { traceId: string; spanId: string }>();
-  const queue: Span[][] = [];
+  const queue: Array<{ spans: Span[]; bytes: number }> = [];
   const warned = new Set<string>();
   let sending: Promise<void> | null = null;
 
@@ -335,7 +352,7 @@ export function traces(options: TracesOptions, agent: TracedAgent): Traces {
   }
 
   function enqueue(spans: Span[]) {
-    queue.push(spans);
+    queue.push({ spans, bytes: spans.reduce((n, s) => n + Buffer.byteLength(JSON.stringify(s)), 0) });
     if (queue.length > MAX_QUEUED) {
       queue.shift();
       warnOnce("queue", "traces could not be sent fast enough and the oldest turns were dropped");
@@ -346,8 +363,21 @@ export function traces(options: TracesOptions, agent: TracedAgent): Traces {
   function drain(): Promise<void> {
     sending ??= (async () => {
       while (queue.length) {
-        const turns = queue.splice(0, BATCH);
-        await post(turns.flat(), turns.length);
+        // Whole turns while they fit; a turn too big alone goes in parts, as many spans as fit (one at least).
+        if (queue[0].bytes > MAX_REQUEST) {
+          for (const part of parts(queue.shift()!.spans)) await post(part, 1);
+          continue;
+        }
+        const spans: Span[] = [];
+        let bytes = 0;
+        let turns = 0;
+        while (queue.length && turns < BATCH && bytes + queue[0].bytes <= MAX_REQUEST) {
+          const turn = queue.shift()!;
+          spans.push(...turn.spans);
+          bytes += turn.bytes;
+          turns++;
+        }
+        await post(spans, turns);
       }
     })().finally(() => (sending = null));
     return sending;
@@ -451,6 +481,8 @@ export function traces(options: TracesOptions, agent: TracedAgent): Traces {
         if (usage?.inputTokens !== undefined) attributes.push(attr("gen_ai.usage.input_tokens", usage.inputTokens));
         if (usage?.outputTokens !== undefined) attributes.push(attr("gen_ai.usage.output_tokens", usage.outputTokens));
         if (usage?.cacheReadTokens !== undefined) attributes.push(attr("gen_ai.usage.cache_read.input_tokens", usage.cacheReadTokens));
+        if (typeof e.step === "number") attributes.push(attr("flow.model.step", e.step));
+        if (content) attributes.push(...exchangeAttributes(e.request, e.response));
         turn.spans.push(child(turn, model ? `chat ${model}` : "chat", e.at - ms, e.at, attributes));
         return;
       }
@@ -491,14 +523,17 @@ export function traces(options: TracesOptions, agent: TracedAgent): Traces {
     return attributes;
   }
 
+  const sink: EventSink = (event) => {
+    try {
+      handle(event);
+    } catch (error) {
+      warnOnce("sink", `traces skipped an event (${error instanceof Error ? error.name : "error"})`);
+    }
+  };
+  // With content on, each model.call comes whole (its request and response), for the chat span.
+  sink.calls = content;
   return {
-    sink: (event) => {
-      try {
-        handle(event);
-      } catch (error) {
-        warnOnce("sink", `traces skipped an event (${error instanceof Error ? error.name : "error"})`);
-      }
-    },
+    sink,
     flush: () => drain(),
     spanOf: (conversationId, toolCallId) => {
       const turn = open.get(conversationId);
@@ -511,6 +546,205 @@ export function traces(options: TracesOptions, agent: TracedAgent): Traces {
       return turn ? { traceId: turn.traceId, spanId: turn.rootId } : undefined;
     },
   };
+}
+
+/** A turn's spans in parts of at most MAX_REQUEST bytes each (a span bigger alone is a part of its own). */
+function parts(spans: Span[]): Span[][] {
+  const out: Span[][] = [];
+  let part: Span[] = [];
+  let bytes = 0;
+  for (const span of spans) {
+    const size = Buffer.byteLength(JSON.stringify(span));
+    if (part.length && bytes + size > MAX_REQUEST) {
+      out.push(part);
+      part = [];
+      bytes = 0;
+    }
+    part.push(span);
+    bytes += size;
+  }
+  if (part.length) out.push(part);
+  return out;
+}
+
+type Media = { sha256: string; mime: string; bytes: number };
+type Part = Record<string, unknown>;
+const DATA_URL = /^data:([\w.+-]+\/[\w.+-]+);base64,/;
+const MEDIA = "flow-media:sha256:";
+
+/** A copy of `value` with each base64 data: URL replaced by `flow-media:sha256:<hex>`, noted in `media`. */
+export function withoutMedia(value: unknown, media: Media[]): unknown {
+  if (typeof value === "string") {
+    const match = DATA_URL.exec(value);
+    if (!match) return value;
+    const bytes = Buffer.from(value.slice(match[0].length), "base64");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    if (!media.some((m) => m.sha256 === sha256)) media.push({ sha256, mime: match[1], bytes: bytes.length });
+    return `${MEDIA}${sha256}`;
+  }
+  if (Array.isArray(value)) return value.map((v) => withoutMedia(v, media));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutMedia(v, media)]));
+  return value;
+}
+
+/** The request settings named by the GenAI conventions, from an OpenAI-style body. */
+const REQUEST_SETTINGS: Record<string, string> = {
+  model: "gen_ai.request.model",
+  temperature: "gen_ai.request.temperature",
+  top_p: "gen_ai.request.top_p",
+  top_k: "gen_ai.request.top_k",
+  max_tokens: "gen_ai.request.max_tokens",
+  max_completion_tokens: "gen_ai.request.max_tokens",
+  frequency_penalty: "gen_ai.request.frequency_penalty",
+  presence_penalty: "gen_ai.request.presence_penalty",
+  seed: "gen_ai.request.seed",
+  stream: "gen_ai.request.stream",
+  service_tier: "gen_ai.request.service_tier",
+};
+
+/**
+ * A model call's chat span attributes (content only), from model.call's `request` (the OpenAI-style
+ * body sent) and `response` (conversation.ts's exchange), following the OpenTelemetry GenAI conventions.
+ */
+function exchangeAttributes(request: unknown, response: unknown): Attr[] {
+  const out: Attr[] = [];
+  const media: Media[] = [];
+  const mimeOf = (uri: string) => media.find((m) => `${MEDIA}${m.sha256}` === uri)?.mime;
+  if (request && typeof request === "object" && !Array.isArray(request)) {
+    const body = withoutMedia(request, media) as Record<string, unknown>;
+    for (const [name, key] of Object.entries(REQUEST_SETTINGS)) {
+      const value = body[name];
+      if (typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) out.push(attr(key, value));
+    }
+    const stop = typeof body.stop === "string" ? [body.stop] : Array.isArray(body.stop) ? body.stop.filter((s) => typeof s === "string") : [];
+    if (stop.length) out.push(anyAttr("gen_ai.request.stop_sequences", stop));
+    const effort = (body.reasoning as { effort?: unknown } | undefined)?.effort ?? body.reasoning_effort;
+    if (typeof effort === "string") out.push(attr("gen_ai.request.reasoning.level", effort));
+    const messages = (Array.isArray(body.messages) ? body.messages : []) as Part[];
+    // The system prompt leads the body's messages (in two when part of it is cached); it is the conventions' system instructions.
+    let lead = 0;
+    while (lead < messages.length && messages[lead]?.role === "system") lead++;
+    const system = messages.slice(0, lead).flatMap((m) => partsOf(m.content, mimeOf));
+    if (system.length) out.push(anyAttr("gen_ai.system_instructions", system));
+    const input = messages.slice(lead).map((m) => inputMessage(m, mimeOf));
+    if (input.length) out.push(anyAttr("gen_ai.input.messages", input));
+    const tools = (Array.isArray(body.tools) ? body.tools : []).map(toolDefinition);
+    if (tools.length) out.push(anyAttr("gen_ai.tool.definitions", tools));
+    out.push(bigText("flow.model.request", JSON.stringify(body)));
+  }
+  if (response && typeof response === "object") {
+    const r = withoutMedia(response, media) as { id?: unknown; text?: unknown; toolCalls?: unknown; finishReason?: unknown; reasoning?: unknown; reasoningDetails?: unknown };
+    if (typeof r.id === "string" && r.id) out.push(attr("gen_ai.response.id", r.id));
+    const finish = typeof r.finishReason === "string" && r.finishReason ? (r.finishReason === "tool_calls" ? "tool_call" : r.finishReason) : undefined;
+    if (finish) out.push(anyAttr("gen_ai.response.finish_reasons", [finish]));
+    const parts: Part[] = [...reasoningParts(r.reasoning, r.reasoningDetails)];
+    if (typeof r.text === "string" && r.text) parts.push({ type: "text", content: r.text });
+    for (const call of Array.isArray(r.toolCalls) ? (r.toolCalls as Array<{ id?: unknown; name?: unknown; arguments?: unknown }>) : []) parts.push({ type: "tool_call", id: call.id, name: call.name, arguments: parsed(call.arguments) });
+    out.push(anyAttr("gen_ai.output.messages", [{ role: "assistant", parts, ...(finish ? { finish_reason: finish } : {}) }]));
+  }
+  if (media.length) out.push(anyAttr("flow.model.media", media));
+  return out;
+}
+
+/** One message of the body's history as the conventions' input message. */
+function inputMessage(m: Part, mimeOf: (uri: string) => string | undefined): Part {
+  const role = typeof m.role === "string" ? m.role : "user";
+  const name = typeof m.name === "string" ? { name: m.name } : {};
+  if (role === "tool") return { role, parts: [{ type: "tool_call_response", id: m.tool_call_id, response: m.content }], ...name };
+  const parts = partsOf(m.content, mimeOf);
+  if (role === "assistant") {
+    if (typeof m.reasoning === "string" || Array.isArray(m.reasoning_details)) parts.unshift(...reasoningParts(m.reasoning, m.reasoning_details));
+    for (const call of Array.isArray(m.tool_calls) ? (m.tool_calls as Array<{ id?: unknown; function?: { name?: unknown; arguments?: unknown } }>) : []) {
+      parts.push({ type: "tool_call", id: call.id, name: call.function?.name, arguments: parsed(call.function?.arguments) });
+    }
+  }
+  return { role, parts, ...name };
+}
+
+/** A message's content (a string, or OpenAI-style parts) as the conventions' parts. */
+function partsOf(content: unknown, mimeOf: (uri: string) => string | undefined): Part[] {
+  if (typeof content === "string") return content ? [{ type: "text", content }] : [];
+  if (!Array.isArray(content)) return [];
+  const uri = (value: unknown, modality?: string): Part => {
+    const url = String(value ?? "");
+    const mime = mimeOf(url);
+    return { type: "uri", ...(modality ? { modality } : {}), ...(mime ? { mime_type: mime } : {}), uri: url };
+  };
+  return content.map((p: Part) => {
+    switch (p?.type) {
+      case "text":
+        return { type: "text", content: p.text };
+      case "image_url":
+        return uri((p.image_url as { url?: unknown } | undefined)?.url, "image");
+      case "video_url":
+        return uri((p.video_url as { url?: unknown } | undefined)?.url, "video");
+      case "file": {
+        const file = (p.file ?? {}) as { file_data?: unknown; file_id?: unknown };
+        return file.file_data ? uri(file.file_data, "document") : { type: "file", modality: "document", file_id: file.file_id };
+      }
+      default: {
+        const { type, ...rest } = p ?? {};
+        return { type: "_OTHER", type_original: String(type), ...rest };
+      }
+    }
+  });
+}
+
+/** The model's thinking as `reasoning` parts: its text, else the provider's readable pieces; a piece it cannot read (encrypted) as `_OTHER`. */
+function reasoningParts(reasoning: unknown, details: unknown): Part[] {
+  const text = typeof reasoning === "string" && reasoning ? reasoning : undefined;
+  const out: Part[] = text ? [{ type: "reasoning", content: text }] : [];
+  for (const d of (Array.isArray(details) ? details : []) as Part[]) {
+    const readable = d?.type === "reasoning.text" ? d.text : d?.type === "reasoning.summary" ? d.summary : undefined;
+    if (typeof readable === "string") {
+      if (!text) out.push({ type: "reasoning", content: readable });
+      continue;
+    }
+    const { type, ...rest } = d ?? {};
+    out.push({ type: "_OTHER", type_original: String(type), ...rest });
+  }
+  return out;
+}
+
+/** A tool of the body's `tools` as the conventions' tool definition. */
+function toolDefinition(t: Part): Part {
+  const fn = (t?.function ?? {}) as Part;
+  return t?.type === "function" ? { type: "function", name: fn.name, ...(fn.description !== undefined ? { description: fn.description } : {}), ...(fn.parameters !== undefined ? { parameters: fn.parameters } : {}) } : { type: "_OTHER", type_original: String(t?.type), ...t };
+}
+
+/** Tool call arguments as the object they say, else as written. */
+function parsed(text: unknown): unknown {
+  if (typeof text !== "string") return text;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+/** A structured attribute (an OTLP AnyValue), within MAX_CALL bytes serialized; past it, its JSON text, cut. */
+function anyAttr(key: string, value: unknown): Attr {
+  const made = { key, value: anyValue(value) };
+  return Buffer.byteLength(JSON.stringify(made)) <= MAX_CALL ? made : bigText(key, JSON.stringify(value));
+}
+
+/** A text attribute within MAX_CALL bytes serialized, cut with a mark past it. */
+function bigText(key: string, text: string): Attr {
+  let made = attr(key, text);
+  let keep = text.length;
+  for (let size = Buffer.byteLength(JSON.stringify(made)); size > MAX_CALL; size = Buffer.byteLength(JSON.stringify(made))) {
+    keep = Math.floor((keep * MAX_CALL) / size) - 64;
+    made = attr(key, `${text.slice(0, Math.max(0, keep))}… [truncated]`);
+  }
+  return made;
+}
+
+/** A value as OTLP/JSON's AnyValue: maps and arrays as kvlistValue and arrayValue; undefined properties left out, null empty. */
+function anyValue(value: unknown): Record<string, unknown> {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return attr("", value).value;
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(anyValue) } };
+  if (value && typeof value === "object") return { kvlistValue: { values: Object.entries(value).filter(([, v]) => v !== undefined).map(([key, v]) => ({ key, value: anyValue(v) })) } };
+  return {};
 }
 
 const TRIGGERS = new Set<string>(["person", "nudge", "event", "wake_up", "task", "queued_message", "direct"]);

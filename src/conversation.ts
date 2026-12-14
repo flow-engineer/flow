@@ -70,7 +70,7 @@ import { activeCall, type QueuedBy, type TurnTrigger } from "./traces.ts";
 import { videoQuestion } from "./model.ts";
 import { overrideBuiltIn } from "./variant.ts";
 import { render, tool, toolContext, toSpec, ToolError, type ChatAuth, type ChatAuthContext, type CredentialProvider, type Tool, type ToolContext } from "./tools.ts";
-import type { Attachment, BeforeSend, CarouselCard, ChannelInfo, ChatMessage, Deliver, DescribeVideo, Incoming, Media, Model, Outbound, OutboundMessage, PageContext, PersonMessage, Photo, ReplyButton, SendContext, SendReceipt, Template, TemplateDefinition, ToolCall, ToolSpec, Transcribe, UndeliveredDetail, Video } from "./types.ts";
+import type { Attachment, BeforeSend, CarouselCard, ChannelInfo, ChatMessage, Deliver, DescribeVideo, Incoming, Media, Model, Outbound, OutboundMessage, PageContext, PersonMessage, Photo, ReplyButton, SendContext, SendReceipt, Template, TemplateDefinition, ModelResponse, ToolCall, ToolSpec, Transcribe, UndeliveredDetail, Video } from "./types.ts";
 
 export interface ConversationSettings {
   model: Model;
@@ -1608,6 +1608,7 @@ export class Conversation {
         usage: response.usage,
         ...(response.timing ? { timing: response.timing } : {}),
         ...(response.model ? { model: response.model } : {}),
+        ...exchange(response, step),
       });
       if (response.text) this.settings.emit(this.id, "text.hidden", { text: response.text });
 
@@ -2870,4 +2871,16 @@ export function queuedByOf(value: unknown): QueuedBy | undefined {
   const out: QueuedBy = { conversationId: v.conversationId };
   for (const key of ["traceId", "spanId", "toolCallId", "toolName"] as const) if (typeof v[key] === "string" && v[key]) out[key] = v[key] as string;
   return out;
+}
+
+/**
+ * The call whole on its model.call event, when the model told it (ModelResponse's `request`): the
+ * body as sent, the answer as it came (text, tool calls, finish reason, reasoning, the provider's id),
+ * and the turn's step it was. Only a sink with `calls` gets `request` and `response` (events.ts): traces
+ * with content on, for the model call's span.
+ */
+function exchange(response: ModelResponse, step: number): Record<string, unknown> {
+  if (!response.request) return {};
+  const { id, text, toolCalls, finishReason, reasoning, reasoningDetails } = response;
+  return { step, request: response.request, response: { ...(id ? { id } : {}), text, toolCalls, ...(finishReason ? { finishReason } : {}), ...(reasoning ? { reasoning } : {}), ...(reasoningDetails ? { reasoningDetails } : {}) } };
 }

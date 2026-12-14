@@ -244,7 +244,7 @@ test("a model that needs no marker, or with promptCaching off, gets the plain me
   assert.equal(bodies[2].messages[0].content[0].cache_control.type, "ephemeral");
 });
 
-test("through Flow a call is streamed and its time split: the wait (a retry and Flow's queue), the first token, the rest; tool calls and usage are put together", async (t) => {
+test("through Flow a call is streamed and its time split: the wait (a retry and Flow's queue), the first token, the rest; tool calls, usage, reasoning and the body as sent are put together", async (t) => {
   const { base, bodies } = await recording(t, (res, body, call) => {
     if (call === 1) {
       res.writeHead(429, { "content-type": "application/json", "retry-after-ms": "60" });
@@ -253,8 +253,11 @@ test("through Flow a call is streamed and its time split: the wait (a retry and 
     res.writeHead(200, { "content-type": "text/event-stream", "server-timing": "flow-queue;dur=25" });
     const chunk = (delta: object, extra: object = {}) => res.write(`data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "anthropic/claude-haiku-5.5", choices: [{ index: 0, delta, ...extra }] })}\n\n`);
     chunk({ role: "assistant", content: "" });
+    chunk({ reasoning: "They want x; ", reasoning_details: [{ type: "reasoning.text", text: "They want x; " }] });
+    chunk({ reasoning: "look it up." });
     chunk({ tool_calls: [{ index: 0, id: "t1", type: "function", function: { name: "look", arguments: '{"q"' } }] });
     chunk({ tool_calls: [{ index: 0, function: { arguments: ':"x"}' } }, { index: 1, id: "t2", type: "function", function: { name: "other", arguments: "" } }] });
+    chunk({}, { finish_reason: "tool_calls" });
     res.write(`data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "anthropic/claude-haiku-5.5", choices: [], usage: { prompt_tokens: 50, completion_tokens: 7, cost: 0.001, prompt_tokens_details: { cached_tokens: 0 } } })}\n\n`);
     res.end("data: [DONE]\n\n");
   });
@@ -263,6 +266,11 @@ test("through Flow a call is streamed and its time split: the wait (a retry and 
     assert.equal(bodies[1].stream, true);
     assert.deepEqual(answer.toolCalls, [{ id: "t1", name: "look", arguments: '{"q":"x"}' }, { id: "t2", name: "other", arguments: "{}" }]);
     assert.deepEqual(answer.usage, { inputTokens: 50, outputTokens: 7, costUsd: 0.001, cacheReadTokens: 0 }, "reported and none cached: 0, not left out");
+    assert.deepEqual(answer.request, bodies[1], "the body exactly as the server received it");
+    assert.equal(answer.reasoning, "They want x; look it up.");
+    assert.deepEqual(answer.reasoningDetails, [{ type: "reasoning.text", text: "They want x; " }]);
+    assert.equal(answer.id, "c");
+    assert.equal(answer.finishReason, "tool_calls");
     const { queuedMs, ttftMs, generationMs } = answer.timing!;
     assert.ok(queuedMs >= 60 + 25, `the retry's wait and Flow's queue are queued: ${queuedMs}`);
     assert.ok(Number.isInteger(ttftMs) && ttftMs >= 0 && Number.isInteger(generationMs) && generationMs >= 0);

@@ -90,6 +90,18 @@ export interface ModelResponse {
   timing?: { queuedMs: number; ttftMs: number; generationMs: number };
   /** The model that answered, as the provider names it. */
   model?: string;
+  /**
+   * The call whole, so a trace can show the exact prompt the model got, when the model can tell: `request` is
+   * the body its server received (system prompt, history, tools and settings as sent), `id` the
+   * provider's id for the answer, `finishReason` why it stopped, and `reasoning` and
+   * `reasoningDetails` its thinking when the provider shows it (OpenRouter's `reasoning` and
+   * `reasoning_details`).
+   */
+  request?: Record<string, unknown>;
+  id?: string;
+  finishReason?: string;
+  reasoning?: string;
+  reasoningDetails?: unknown[];
 }
 
 /** Any model behind Flow Framework. `complete` must reject promptly when `signal` aborts. */
