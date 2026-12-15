@@ -307,7 +307,7 @@ test("setup merges the keys into .env, keeps the owner's lines and values, print
     { name: "FLOW_FRAMEWORK_JOIN_CODE", action: "added", value: "brave-otter-1" },
     { name: "FLOW_FRAMEWORK_TRY_URL", action: "added", value: `${flow.url}/try/brave-otter-1?c=telegram` },
   ]);
-  assert.deepEqual(first.lines[0]!.next, ["npm start", "npx @flow-engineer/flow link --channel telegram"], "a first run's order: the playground, then the server's link step");
+  assert.deepEqual(first.lines[0]!.next, ["npx @flow-engineer/flow link --channel telegram", "npm start"], "a first run's order: the server's link step, then the playground");
   for (const key of Object.values(KEYS)) assert.ok(!first.out.includes(key) && !first.err.includes(key), "no key is printed");
 
   const second = await run(["setup", "--json"], { url: flow.url, config, cwd, env });
@@ -840,7 +840,7 @@ test("setup writes the agent's FLOW_KEY at 0600 and prints only its prefix and l
   assert.equal(statSync(join(cwd, ".env")).mode & 0o777, 0o600);
   assert.deepEqual(result.lines[0]!.model_key, { set: true, env: "FLOW_KEY", flow_credit: { limit_usd: 2, left_usd: 1.87 } });
   assert.deepEqual(result.lines[0]!.flow_key, { set: true, minted: true, kid: "FAKEkid000", mode: "test", scopes: SCOPES, previous_expires_at: null });
-  assert.equal(result.lines[0]!.next[0], "npm start");
+  assert.equal(result.lines[0]!.next.at(-1), "npm start");
   assert.match(result.err, /^Model: Flow trial credit \(\$1\.87 left\)$/m);
   assert.match(result.err, /^ {2}FLOW_KEY=flow_test_…Q7w3 {2}added$/m, "only its prefix and last 4");
   assert.ok(!result.out.includes(TRIAL) && !result.err.includes(TRIAL), "FLOW_KEY is never printed");
@@ -873,7 +873,7 @@ test("with no model key after setup, it says why in one sentence and puts the wa
   const plain = await run(["setup"], { url: older.url, config: temp(), cwd: agentDir(), env });
   assert.equal(plain.code, 0, plain.err);
   assert.ok(plain.out.split("\n").includes(NO_KEY));
-  assert.deepEqual(plain.out.split("\n").filter((l) => l.startsWith("Next:")), ["Next: add your own model key to .env (flow.engineer gave no trial credit), then npm start, then npx @flow-engineer/flow link --channel telegram"]);
+  assert.deepEqual(plain.out.split("\n").filter((l) => l.startsWith("Next:")), ["Next: add your own model key to .env (flow.engineer gave no trial credit), then npx @flow-engineer/flow link --channel telegram, then npm start"]);
 
   // The account's credit is used up: FLOW_KEY is made, but cannot pay for the model.
   const spent = await flowServer([], 200, { setup: { flow_key: MINTED, model_credit: { ...CREDIT, left_usd: 0 } } });
@@ -985,7 +985,7 @@ test("status says what the folder has and lacks, never a key's value; signed in,
   assert.deepEqual(signed.lines[0]!.signed_in, { email: "dev@example.com", account: "uid_1" });
   assert.deepEqual(signed.lines[0]!.channels.whatsapp, { sender: false, open: true, account_trial: { limit: 300, used: 12 }, trial: { limit: 300, used: 12 } });
   assert.equal(signed.lines[0]!.channels.imessage.open, false);
-  assert.deepEqual(signed.lines[0]!.next, ["npm start", "npx @flow-engineer/flow link --channel whatsapp"]);
+  assert.deepEqual(signed.lines[0]!.next, ["npx @flow-engineer/flow link --channel whatsapp", "npm start"]);
   const asked = flow.seen.find((r) => r.path === "/cli/setup")!;
   for (const name of ["FLOW_FRAMEWORK_CLOUD_KEY", "FLOW_FRAMEWORK_TRACES_KEY", "FLOW_MESSAGING_KEY", "FLOW_KEY", "OPENROUTER_API_KEY"]) assert.ok((asked.body.have as string[]).includes(name), `${name} named as had, so nothing is made`);
   assert.equal(readFileSync(join(cwd, ".env"), "utf8"), before, "status writes nothing");
@@ -1204,9 +1204,12 @@ test("setup --workspace sends it, keeps the answered acc_ id in .env and names t
 
   const shown = await run(["status", "--json"], { url: flow.url, config: temp(), cwd, env });
   assert.equal(shown.lines[0]!.workspace, "acc_team1");
+  const said = await run(["status"], { url: flow.url, config: temp(), cwd, env });
+  assert.match(said.out, /^Workspace: Team \(acc_team1\)$/m, "the workspace flow.engineer names, by name");
   assert.equal(setupCall(flow).body.workspace, "acc_team1", "status asks about the agent in its own workspace");
   const personal = await run(["status"], { url: flow.url, config: temp(), cwd: agentDir() });
-  assert.match(personal.out, /^Workspace: personal$/m);
+  // Not signed in here: the workspace is not known, never guessed as "personal".
+  assert.match(personal.out, /^Workspace: not known here \(npx @flow-engineer\/flow setup names it\)$/m);
 });
 
 test("setup --workspace naming another workspace makes the cloud and traces keys again there and replaces them in .env; Messaging's key and FLOW_KEY stay", async (t) => {

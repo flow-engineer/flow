@@ -109,7 +109,7 @@ test("a tool call waits out the simulator's latency, then the POST budget, and a
         channels: () => [], reacted: () => {},
         receive: () => {
           const lookup = tools[0];
-          if (lookup) void Promise.resolve(lookup.run({}, { conversationId: "c", person: "p", key: null, channel: "sms", callId: "c1", idempotencyKey: "k1", signal: new AbortController().signal, records: unavailableRecords("a test") })).then(() => {}, (error: unknown) => { timed = error; });
+          if (lookup) void Promise.resolve(lookup.run({}, { conversationId: "c", person: "p", key: null, channel: "sms", callId: "c1", idempotencyKey: "k1", now: Date.now, signal: new AbortController().signal, records: unavailableRecords("a test") })).then(() => {}, (error: unknown) => { timed = error; });
           return "m";
         },
       }),
@@ -155,7 +155,7 @@ test("a tool call lost on a reused socket is logged with that, and sent again on
       build: ({ tools }: { tools: Tool[] }) => ({
         channels: () => [], reacted: () => {},
         receive: () => {
-          const call = (id: string) => tools[0]!.run({}, { conversationId: "c", person: "p", key: null, channel: "sms", callId: id, idempotencyKey: id, signal: new AbortController().signal, records: unavailableRecords("a test") });
+          const call = (id: string) => tools[0]!.run({}, { conversationId: "c", person: "p", key: null, channel: "sms", callId: id, idempotencyKey: id, now: Date.now, signal: new AbortController().signal, records: unavailableRecords("a test") });
           // Two calls together leave two sockets in the pool, then a third finds both of them dead.
           void Promise.all([call("a"), call("b")]).then(() => call("c")).then((out) => { outputs.push(out); finishStream?.(); });
           return "m";
@@ -209,7 +209,7 @@ for (const [code, said] of [["simulator_failed", /an infrastructure error for th
         channels: () => [], reacted: () => {},
         receive: (conversationId) => {
           received.push(conversationId);
-          if (conversationId === "sms:a") void tools[0]!.run({}, { conversationId, person: "p", channel: "sms", key: null, callId: "c1", idempotencyKey: "k1", signal: new AbortController().signal, records: unavailableRecords("a test") });
+          if (conversationId === "sms:a") void tools[0]!.run({}, { conversationId, person: "p", channel: "sms", key: null, callId: "c1", idempotencyKey: "k1", now: Date.now, signal: new AbortController().signal, records: unavailableRecords("a test") });
           return null;
         },
       }),

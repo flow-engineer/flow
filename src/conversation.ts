@@ -2367,7 +2367,7 @@ export class Conversation {
     // The agent's events side as it is now (attach() may come after createAgent), only when there is one.
     const events = this.settings.events?.();
     const page = this.pageNow();
-    const identityContext = { conversationId: this.id, person: this.personKey, key: this.personKey.startsWith("key:") ? this.personKey.slice(4) : null, channel: this.currentChannel(), address: this.channels.get(this.currentChannel())?.address, callId: call.id, idempotencyKey: key, signal: this.lifetime.signal, records: this.records, wakeUps: this.wakeUps, ...(events ? { events } : {}), ...(page ? { page } : {}) };
+    const identityContext = { conversationId: this.id, person: this.personKey, key: this.personKey.startsWith("key:") ? this.personKey.slice(4) : null, channel: this.currentChannel(), address: this.channels.get(this.currentChannel())?.address, callId: call.id, idempotencyKey: key, now: this.settings.now, signal: this.lifetime.signal, records: this.records, wakeUps: this.wakeUps, ...(events ? { events } : {}), ...(page ? { page } : {}) };
     const credentials = this.settings.credentialProvider?.(identityContext) ?? this.settings.credentials;
     let context = toolContext(identityContext, credentials);
     let authorize!: () => void;
@@ -2835,11 +2835,15 @@ export function elsewhereSection(lines: Elsewhere[], zone: string): string {
 
 /**
  * The time, for every turn: in their zone when the business or the person gave it, else in the
- * business's, saying theirs is not known (never guessed from the business's).
+ * business's, saying theirs is not known (never guessed from the business's). With the business's
+ * zone set, times they mention are taken as the business's: asking a customer their time zone before
+ * a pickup or a booking is a question nobody needs (prompt evals, 15 Dec 2026). A schedule at their
+ * local time still asks (schedule_message's timezone_needed).
  */
 export function nowLine(now: number, personZone: string | null, agentZone: string | undefined): string {
   if (personZone) return `[Chinwag] It is now ${formatLocal(personZone, now)}, their time.`;
-  return `[Chinwag] It is now ${formatLocal(agentZone ?? "UTC", now)}, the business's time. Their time zone is not known: ask where they are before anything that depends on their local time.`;
+  if (agentZone) return `[Chinwag] It is now ${formatLocal(agentZone, now)}, the business's time. Times they mention are the business's unless they say they are elsewhere.`;
+  return `[Chinwag] It is now ${formatLocal("UTC", now)}. Their time zone is not known: ask where they are before anything that depends on their local time.`;
 }
 
 export const PROFILE_TOOL = "get_user_profile";

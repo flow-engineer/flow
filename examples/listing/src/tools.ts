@@ -17,9 +17,9 @@ export const tools = [
       clear: z.array(field).optional().describe("fields to forget, when they take something back"),
     }),
     signIn: "none",
-    run: async ({ fields, clear }, { records, person }) => {
+    run: async ({ fields, clear }, { records, person, now }) => {
       const draft = (await records.get<Draft>("drafts", person)) ?? emptyDraft();
-      const applied = apply(draft, fields, clear ?? [], Date.now());
+      const applied = apply(draft, fields, clear ?? [], now());
       const ask = nextAsk(draft);
       if (ask && !FIELDS.find((f) => f.name === ask.field)!.required) draft.offered.push(ask.field); // asked once, tracked here
       const confirm = missing(draft).length === 0 && !ask ? hashOf(draft) : null;

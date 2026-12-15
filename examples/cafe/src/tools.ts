@@ -57,10 +57,11 @@ export const tools = [
     status: { running: "Placing your order…", done: "Order placed" },
     signIn: "none",
     hints: { destructive: false, openWorld: false },
-    run: async ({ items }) => {
+    run: async ({ items }, { now }) => {
       await wait(5_000);
       const id = `BL-${nextOrder++}`;
-      const readyBy = new Date(Date.now() + 10 * 60_000).toISOString();
+      // The agent's clock (a test's, in flow test), never Date.now().
+      const readyBy = new Date(now() + 10 * 60_000).toISOString();
       orders.set(id, { items, readyBy });
       return { order_id: id, ready_by: readyBy, pay_at_pickup: true };
     },
@@ -72,11 +73,11 @@ export const tools = [
     output: z.object({ found: z.boolean(), status: z.enum(["being made", "ready"]).optional(), ready_by: z.string().optional() }),
     signIn: "none",
     hints: { readOnly: true, openWorld: false },
-    run: async ({ order_id }) => {
+    run: async ({ order_id }, { now }) => {
       await wait(200);
       const order = orders.get(order_id);
       if (!order) return { found: false };
-      return { found: true, status: Date.now() > Date.parse(order.readyBy) ? "ready" : "being made", ready_by: order.readyBy };
+      return { found: true, status: now() > Date.parse(order.readyBy) ? "ready" : "being made", ready_by: order.readyBy };
     },
   }),
 ];

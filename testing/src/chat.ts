@@ -27,8 +27,8 @@ export const CHAT_LINE = `  flow chat [--channel <name>] [--person <phone>] [--j
 
 const USAGE = `Usage:\n${CHAT_LINE}
 
-Writes as the agent's first test person (createAgent({ testPeople })) on its first channel, unless
---person or --channel says otherwise. --channel telegram or imessage chats as on Flow Messaging's
+Writes as the agent's first test person (createAgent({ testPeople })) on the channel flow link last
+linked (.env's FLOW_FRAMEWORK_TRY_URL), else its first channel, unless --person or --channel says otherwise. --channel telegram or imessage chats as on Flow Messaging's
 Telegram or iMessage (buildAgent({ channels }) gets that channel; nothing is sent to Flow). Exit status: 0 done, 1 usage or the agent could not be built.`;
 
 /** Runs `flow chat`; resolves to the exit status. */
@@ -47,6 +47,8 @@ export async function chatCli(args: string[], input: NodeJS.ReadableStream = pro
     return 0;
   }
   loadEnv(undefined);
+  // No --channel: the one `flow link --channel` last linked, as the phone link (FLOW_FRAMEWORK_TRY_URL's c=) names it.
+  if (!values.channel) values.channel = linkedChannel(process.env.FLOW_FRAMEWORK_TRY_URL);
   const json = values.json === true;
   /** Stops with exit 1: the sentence on stderr, and with --json the error as one JSON line on stdout. */
   const fail = (code: string, message: string, next?: string, nextLine = next ? `Next: ${next}` : undefined) => {
@@ -107,6 +109,13 @@ export async function chatCli(args: string[], input: NodeJS.ReadableStream = pro
   }
   await agent.flushTraces();
   return 0;
+}
+
+/** The channel a try link (`/try/<code>?c=telegram`) is for: telegram, whatsapp or imessage, else undefined. */
+export function linkedChannel(tryUrl: string | undefined): string | undefined {
+  if (!tryUrl || !URL.canParse(tryUrl)) return undefined;
+  const c = new URL(tryUrl).searchParams.get("c");
+  return c === "telegram" || c === "whatsapp" || c === "imessage" ? c : undefined;
 }
 
 const photoText = (image: Photo) => ("url" in image ? image.url : image.fileId);

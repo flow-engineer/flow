@@ -30,6 +30,11 @@ export interface ToolContext {
    * to your backend so a booking or payment happens once.
    */
   idempotencyKey: string;
+  /**
+   * The agent's clock, in milliseconds: Date.now(), except in a test whose run moves the clock
+   * (flow test's business runs, createAgent's `now`). Read the time with it, never with Date.now().
+   */
+  now: () => number;
   /** Aborted when the conversation closes (the person was forgotten): stop and drop the work. */
   signal: AbortSignal;
   /** Server-side backend access for this verified person. Never supplied by the model or serialized into history or traces. */

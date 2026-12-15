@@ -102,6 +102,10 @@ export function buildAgent({ events = [], channels = [] } = {}) {
   assert.equal(result.code, 0, result.err);
   assert.equal(result.out, "agent: You said it on telegram\n");
   assert.match(result.err, /on telegram as Maria/);
+  // With no --channel, the channel flow link last linked (its try link's c=).
+  writeFileSync(join(dir, ".env"), "FLOW_FRAMEWORK_TRY_URL=https://flow.engineer/try/brave-otter-1?c=telegram\n");
+  const linked = await chat(dir, "hello\n");
+  assert.equal(linked.out, "agent: You said it on telegram\n", linked.err);
   // An agent whose buildAgent leaves its channels out says how to take them.
   const ignores = await chat(agentFolder(`[{ name: "Maria", phone: "+15555550101" }]`), "hello\n", ["--channel", "imessage"]);
   assert.equal(ignores.code, 1);

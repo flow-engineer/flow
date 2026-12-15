@@ -66,7 +66,8 @@ export const findSlots = tool({
 - A tool that changes something (books, pays, sends) passes `context.idempotencyKey` to its backend:
   it is the same for the same input in the same turn, also when the turn runs again after a
   restart, so the booking happens once. `context.callId` is the model's id for the call;
-  `context.signal` aborts when the person is forgotten.
+  `context.signal` aborts when the person is forgotten. Read the time with `context.now()`, never
+  `Date.now()`: it is the agent's clock, which a test's business run moves (opening hours, "tomorrow").
 - Don't decide what runs in the background. The reply waits for every call; one moves to the
   background only if the person writes again meanwhile or it passes its limit (the agent's
   `deadlineMs`, 60 s by default), and its result comes back into the chat by itself. Set

@@ -119,7 +119,7 @@ test("the scheduling tool refuses what would go wrong, with a reason the agent c
   let zone: string | null = null;
   const scope = { store, conversationId: "c1", channel: () => "sms", now: () => NOON_NY, personZone: () => zone, setPersonZone: async (z: string) => void (zone = z), agentZone: "America/New_York" };
   const [schedule] = scheduleTools(scope);
-  const run = (input: Record<string, unknown>) => Promise.resolve(schedule.run(schedule.input.parse(input), { conversationId: "c1", person: "p", key: null, channel: "sms", callId: "c1", idempotencyKey: "k1", signal: new AbortController().signal, records: unavailableRecords("a test") })) as Promise<Record<string, any>>;
+  const run = (input: Record<string, unknown>) => Promise.resolve(schedule.run(schedule.input.parse(input), { conversationId: "c1", person: "p", key: null, channel: "sms", callId: "c1", idempotencyKey: "k1", now: Date.now, signal: new AbortController().signal, records: unavailableRecords("a test") })) as Promise<Record<string, any>>;
   const daily = { message: "check in", repeat: "daily", time: "09:00" };
 
   assert.match((await run(daily)).error, /^timezone_needed/, "no zone known: ask their city, never take the business's");
@@ -150,9 +150,10 @@ test("a repeat ends after its number of runs, or at its until date", async () =>
   ]);
 });
 
-test("the agent is told the time each turn: theirs once the business sets their zone, else the business's, saying theirs is unknown", async () => {
+test("the agent is told the time each turn: theirs once the business sets their zone, else the business's, taking times they mention as the business's", async () => {
   const h = await withSam();
-  assert.match(h.calls[0].request.system, /It is now Mon 12 Oct 2026 12:00 \(New York time\), the business's time\. Their time zone is not known/);
+  assert.match(h.calls[0].request.system, /It is now Mon 12 Oct 2026 12:00 \(New York time\), the business's time\. Times they mention are the business's unless they say they are elsewhere\./);
+  assert.doesNotMatch(h.calls[0].request.system, /ask where they are/, "with the business's zone set, never asking a customer theirs");
   const { system, stableSystem } = h.calls[0].request;
   assert.ok(stableSystem && system.startsWith(stableSystem) && !stableSystem.includes("It is now"), "the clock comes after the part a model may cache");
   assert.deepEqual(await h.agent.setTimeZone({ to: { channel: "sms", address: SAM }, timeZone: "Asia/Kolkata" }), { status: "set" });
@@ -347,7 +348,7 @@ test("the wake-up tools refuse what would go wrong, with a reason the agent can 
   await store.migrate();
   const scope = (conversationId: string) => ({ store, conversationId, channel: () => "sms", now: () => NOON_NY, zone: () => "America/New_York" });
   const [wake, cancel] = wakeUpTools(scope("c1"));
-  const context = { conversationId: "c1", person: "p", key: null, channel: "sms", callId: "c1", idempotencyKey: "k1", signal: new AbortController().signal, records: unavailableRecords("a test") };
+  const context = { conversationId: "c1", person: "p", key: null, channel: "sms", callId: "c1", idempotencyKey: "k1", now: Date.now, signal: new AbortController().signal, records: unavailableRecords("a test") };
   const run = (t: typeof wake, input: Record<string, unknown>) => Promise.resolve(t.run(t.input.parse(input), context)) as Promise<Record<string, any>>;
   const note = "check on Q7";
 

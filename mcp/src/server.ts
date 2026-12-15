@@ -291,6 +291,7 @@ export function mcpServer(options: McpServerOptions): McpServerHandle {
         callId: randomUUID(),
         // CLI retries can preserve a call key; other hosts get one per request.
         idempotencyKey: typeof sentKey === "string" && sentKey.length > 0 && sentKey.length <= 256 ? sentKey : randomUUID(),
+        now: Date.now,
         signal: ctx.mcpReq?.signal ?? new AbortController().signal,
         records: options.records ?? NO_RECORDS,
         ...(options.businessEvents ? { events: options.businessEvents } : {}),

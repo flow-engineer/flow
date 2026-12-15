@@ -7,6 +7,7 @@
 
 import { randomBytes } from "node:crypto";
 import { signEvent, sqlite } from "../../src/index.ts";
+import { flowMessaging } from "../../flow-messaging/src/index.ts";
 import type { Agent, Channel, Database, EventSink, Incoming, Outbound, SendReceipt, Tool } from "../../src/index.ts";
 import { outboundReceipt, type BusinessCommand, type BusinessOutbound, type Command, type Receipt, type StepAnswer } from "./protocol.ts";
 
@@ -97,8 +98,13 @@ export function businessRuns(ctx: BusinessContext) {
       if (run.real.has(t.name)) return ctx.realTools.find((r) => r.name === t.name)!;
       return { ...t, run: (input: unknown, context: Parameters<Tool["run"]>[1]) => t.run(input, { ...context, conversationId: cloudId }) } as Tool;
     });
-    const channels = ctx.sessionAgent.channels().map(({ name }): Channel => {
-      const own = ctx.sessionAgent.channel(name)!;
+    const copies = ctx.sessionAgent.channels().map(({ name }) => ctx.sessionAgent.channel(name)!);
+    // Telegram and iMessage come only through Flow Messaging, which npm start adds and a test does not:
+    // a run on one the agent lacks gets Flow Messaging's, passed in as npm start passes it (as flow chat does).
+    if ((run.channelName === "telegram" || run.channelName === "imessage") && !copies.some((c) => c.name === run.channelName)) {
+      copies.push(flowMessaging({ apiKey: "flow-test-sends-nothing" })[run.channelName]());
+    }
+    const channels = copies.map((own): Channel => {
       // The run's files are the tests folder's, never the real channel's.
       return { ...own, send: (address: string, outbound: Outbound) => deliver(run, cloudId, address, outbound), file: ctx.file };
     });
