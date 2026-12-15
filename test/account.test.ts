@@ -653,7 +653,7 @@ test("status asks Flow Messaging whether it takes FLOW_MESSAGING_KEY; a revoked 
   assert.ok(!out.out.includes("revokedmessagingkey") && !out.err.includes("revokedmessagingkey"));
 });
 
-test("setup and link refuse a folder with no package.json before signing in or minting anything", async (t) => {
+test("setup and link refuse an empty folder before signing in or minting anything", async (t) => {
   const flow = await flowServer();
   t.after(flow.close);
   for (const command of ["setup", "link"]) {
@@ -1716,4 +1716,50 @@ test("status names the project (with its name and workspace once flow.engineer s
   assert.match(human.out, /^Lines in production \(\.env\.production\): FLOW_MESSAGING_IMESSAGE_SENDER=snd_own, a live Messaging key$/m);
   for (const r of [signed, human]) assert.ok(!r.out.includes("prodsecret") && !r.err.includes("prodsecret"));
   assert.match((await run(["status"], { url: flow.url, config: temp(), cwd: agentDir() })).out, /^Project: none in \.env yet/m);
+});
+
+test("setup --project in a Python bot's folder (no package.json) writes only the Messaging API's key, senders and project, ignores .env in git, and its next steps are the Messaging API's", async (t) => {
+  const flow = await flowServer([], 200, { setup: { ...ON_B, whatsapp_sender: "snd_wa" }, tryOpen: ["telegram", "whatsapp"] });
+  t.after(flow.close);
+  const cwd = temp();
+  writeFileSync(join(cwd, "app.py"), "print('hi')\n");
+  writeFileSync(join(cwd, "requirements.txt"), "flask\n");
+  const result = await run(["setup", "--project", PROJECT_B, "--json"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
+  assert.equal(result.code, 0, result.err);
+  const { body } = setupCall(flow);
+  assert.equal(body.project, PROJECT_B);
+  assert.deepEqual(body.have, ["FLOW_KEY", "FLOW_FRAMEWORK_CLOUD_KEY", "FLOW_FRAMEWORK_TRACES_KEY", "OPENROUTER_API_KEY"], "the Framework's keys and a model key named as had: none is made, no trial credit claimed");
+  assert.equal(readFileSync(join(cwd, ".env"), "utf8"), `FLOW_MESSAGING_KEY=${KEYS.messaging_key}\nFLOW_MESSAGING_TELEGRAM_SENDER=snd_tg\nFLOW_MESSAGING_WHATSAPP_SENDER=snd_wa\nFLOW_FRAMEWORK_PROJECT=${PROJECT_B}\n`);
+  assert.equal(readFileSync(join(cwd, ".gitignore"), "utf8"), ".env\n");
+  const report = result.lines[0]!;
+  assert.equal(report.mode, "messaging");
+  assert.deepEqual(report.next, [
+    "pip install flow-messaging",
+    "connect your code to the Messaging API (it answers message.received events): https://flow.engineer/docs/unified-messaging-api/coding-agents",
+    "test it with a simulated contact, no phone: https://flow.engineer/docs/unified-messaging-api/concepts/test-and-live-mode#simulated-contacts-test-without-a-phone",
+    "text a link above from a phone while your code runs",
+  ]);
+  assert.equal(report.direct_links.telegram, "https://t.me/FlowSandboxBot?start=brave-otter-1");
+  assert.match(result.err, /^No Flow Framework agent in this folder, so setup wrote only what the Messaging API needs\./m);
+  assert.match(result.err, /^Next: pip install flow-messaging, then connect your code/m);
+  assert.ok(!/npm start|flow init|link --channel/.test(result.err), "no Framework step");
+  assert.ok(!result.out.includes(KEYS.messaging_key) && !result.err.includes(KEYS.messaging_key), "the key is never printed");
+
+  // A rerun keeps the key; link in the same folder says the same links, never npm start.
+  const again = await run(["link"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
+  assert.equal(again.code, 0, again.err);
+  assert.ok((setupCall(flow).body.have as string[]).includes("FLOW_MESSAGING_KEY"));
+  assert.match(again.out, /^On Telegram: https:\/\/t\.me\/FlowSandboxBot\?start=brave-otter-1/m);
+  assert.ok(!/npm start/.test(again.out));
+
+  // A Node app that does not use the Framework is a codebase too: npm install the SDK.
+  const node = temp();
+  writeFileSync(join(node, "package.json"), JSON.stringify({ name: "bot", dependencies: { express: "^5.0.0" } }));
+  const nodeRun = await run(["setup", "--json"], { url: flow.url, config: temp(), cwd: node, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
+  assert.equal(nodeRun.code, 0, nodeRun.err);
+  assert.equal(nodeRun.lines[0]!.next[0], "npm install @flow-engineer/messaging");
+  // setup --live is a Framework agent's: refused in a codebase, pointing at the Messaging API.
+  const live = await run(["setup", "--live", "--json"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
+  assert.equal(live.code, 1);
+  assert.equal(live.lines.at(-1)!.error.next, "https://flow.engineer/docs/unified-messaging-api/coding-agents");
 });

@@ -16,7 +16,7 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { RUN } from "../../src/names.ts";
 import {
-  accountCli, agentFolder, asStop, dotenvFile, ENV_FILES, folderHost, ENV_LINE, envLines, errorReport, EXIT, masked, PROJECT_ENV, PROJECT_ID, SENDER_NAME, signedIn, Stop,
+  accountCli, agentFolder, asStop, folderKind, ignoreFile, dotenvFile, ENV_FILES, folderHost, ENV_LINE, envLines, errorReport, EXIT, masked, PROJECT_ENV, PROJECT_ID, SENDER_NAME, signedIn, Stop,
   usageExit, writeAll, writeEnv, type EnvName, type Written,
 } from "./account.ts";
 import { createProject, deleteProject, lineKey, lineMode, listLines, listProjects, LoginRefused, SETUP_ENV, type Line, type Project } from "./flow-login.ts";
@@ -259,7 +259,8 @@ export async function linesCli(args: string[]): Promise<number> {
   const say = (line: string) => writeAll(json ? 2 : 1, `${line}\n`);
   const dir = process.cwd();
   try {
-    if (sub === "use") agentFolder(dir);
+    // A codebase on the Messaging API (not a Framework agent) takes a line too: its .env gets the key and sender.
+    if (sub === "use" && folderKind(dir) !== "code") agentFolder(dir);
     const project = projectHere(dir);
     const { token, url } = signedIn();
     const listed = await listLines(url, token, project).catch(unsupported("list lines")).catch(failed);
@@ -329,15 +330,6 @@ function pickLines(lines: Line[], target: string): Line[] {
 /** A line as one says it: "iMessage +1 555 0100 (own line snd_...)". */
 const lineText = (l: Line) => `${l.channel} ${l.address || l.display_name || ""} (${l.kind === "own" ? "own line" : l.kind === "pool" ? "line pool" : "shared line"} ${l.id})`.replace(/ {2,}/g, " ");
 
-/** Adds the file to the folder's .gitignore (made if there is none) unless a line there already names it. */
-function ignoreFile(dir: string, name: string): "added" | "present" {
-  const file = join(dir, ".gitignore");
-  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
-  const lines = text.split("\n").map((l) => l.trim());
-  if (lines.some((l) => [name, `/${name}`, ".env*", ".env.*", "/.env*", "/.env.*"].includes(l))) return "present";
-  writeFileSync(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}${name}\n`);
-  return "added";
-}
 
 /**
  * Which Messaging key mode each environment runs on: .env's for local; for staging and production,
@@ -431,10 +423,14 @@ async function useLine(o: { dir: string; url: string; token: string; project: st
   const written = writeEnv(file, lines, before, entries, () => true) as Array<Written & { previous?: string }>;
   if (removed.length && !written.some((w) => w.action === "added" || w.action === "replaced")) writeFileSync(file, `${lines.join("\n")}${lines.length ? "\n" : ""}`, { mode: 0o600 });
   for (const w of written) if (w.action === "replaced") w.previous = masked(w.name, previous.get(w.name)!);
-  const gitignore = o.env === "local" ? null : ignoreFile(o.dir, name);
+  // A codebase that is not a Framework agent runs on its own server: its own next steps, and its .env ignored too.
+  const code = folderKind(o.dir) === "code";
+  const gitignore = o.env === "local" && !code ? null : ignoreFile(o.dir, name);
   const shared = sharedAppWarning(o.dir, o.env);
   const warnings = shared ? [shared] : [];
-  const next = o.env === "local" ? "npm start (restart it if it is running: it reads .env when it starts)" : `${RUN} deploy${o.env === "production" ? " --env production" : ""}`;
+  const next = code
+    ? o.env === "local" ? "restart your code if it is running (it reads FLOW_MESSAGING_KEY when it starts)" : `set ${name}'s values where your code runs in ${o.env}, without printing them`
+    : o.env === "local" ? "npm start (restart it if it is running: it reads .env when it starts)" : `${RUN} deploy${o.env === "production" ? " --env production" : ""}`;
   for (const warning of warnings) writeAll(2, `${warning}\n`);
   if (json) {
     out({
