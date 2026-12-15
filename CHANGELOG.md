@@ -2,6 +2,29 @@
 
 Every release's changes, and a **Migration notes** section for each ([docs/releasing.md](docs/releasing.md)).
 
+## 0.26.0 (15 Dec 2026)
+
+### Fixed
+
+- **`setup` works in a codebase that is not a Framework agent.** The dashboard's Messaging API prompt runs
+  `setup --project <agt_id>` in the person's own code. In a folder with files but no `package.json` (a Python bot),
+  or with a `package.json` that does not depend on `@flow-engineer/flow` (a Node app), `setup` now writes only what
+  the Messaging API needs: `FLOW_MESSAGING_KEY`, each open channel's sender and `FLOW_FRAMEWORK_PROJECT`, and adds
+  `.env` to `.gitignore`. It makes no Framework keys and claims no trial model credit. It prints each channel's
+  link and the Messaging API's next steps: install the SDK (`pip install flow-messaging` or
+  `npm install @flow-engineer/messaging`), connect the code, test with a simulated contact, then text the link.
+  Before, it exited 1 and its next step was `flow init`, which puts the café starter in the folder. `link` and
+  `status` there say the same steps, never `npm start`. `lines use` works there too, and its next step is to restart
+  your code.
+- An empty folder is still refused, with `flow init` as its next step. `setup --live` and `--display-name` refuse a
+  codebase that is not a Framework agent and point at the Messaging API docs.
+
+### Migration notes
+
+- Scripts reading `setup --json` in a folder that is not a Framework agent: the document has `mode: "messaging"`,
+  `env_written`, `try_urls`, `direct_links` and `next` (a list), and no `flow_key`, `model_key` or `join_code`.
+  A folder whose `package.json` names no dependencies is still a Framework agent's, as before.
+
 ## 0.25.0 (15 Dec 2026)
 
 ### Fixed

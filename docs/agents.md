@@ -139,7 +139,12 @@ before you hand it back; run them yourself, and do not offer them to the owner a
   `setup` (writes the keys and each open channel's sender into `.env`, and the chosen channel's
   page as `FLOW_FRAMEWORK_TRY_URL`), then prints the link and that channel's free-trial line only.
   `--channel telegram|whatsapp|imessage` picks the channel (Telegram by default). Run it in the
-  agent's folder: `setup` and `link` refuse a folder with no `package.json` (`not_an_agent_folder`, exit 1, `next`: `npx @flow-engineer/flow init`, which makes the agent there first).
+  agent's folder: `setup` and `link` refuse an empty folder (`not_an_agent_folder`, exit 1, `next`: `npx @flow-engineer/flow init`, which makes the agent there first).
+  In another codebase (no `package.json` but files, such as a Python bot, or a Node app that does not
+  depend on `@flow-engineer/flow`), `setup` and `link` set up the Messaging API only: `FLOW_MESSAGING_KEY`,
+  each open channel's sender and `FLOW_FRAMEWORK_PROJECT` in `.env` (and `.env` in `.gitignore`), no
+  Framework keys, each channel's link, and the Messaging API's next steps (`--json`: `mode: "messaging"`).
+  `lines use` works there too; `setup --live` and `--display-name` refuse it.
 - A channel that is not open yet is said once ("iMessage isn't open yet; here are your Telegram
   and WhatsApp links"), with the open channels' links, and exits 0: `link --json` then has
   `not_open` (the channel asked for), `links` (each open channel's) and `url`/`channel` for the

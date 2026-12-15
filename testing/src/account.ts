@@ -15,7 +15,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, realpathSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, realpathSync, writeFileSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
@@ -532,11 +532,68 @@ function stillCafe(dir: string): boolean {
   }
 }
 
-/** Refuses a folder that is not an agent's (no package.json), before anything signs in or is minted. */
+/**
+ * What a folder is, for setup: `agent`, a Flow Framework agent's (a package.json that depends on
+ * @flow-engineer/flow, has agent/AGENTS.md, or names no dependencies at all, as before 0.26.0);
+ * `code`, another codebase (no package.json but files, or a Node app that does not use the
+ * Framework), which setup gives only what the Messaging API needs; `empty`, nothing yet.
+ */
+export function folderKind(dir: string): "agent" | "code" | "empty" {
+  const file = join(dir, "package.json");
+  if (existsSync(file)) {
+    let pkg: { dependencies?: Record<string, string>; devDependencies?: Record<string, string> } = {};
+    try {
+      pkg = JSON.parse(readFileSync(file, "utf8")) as typeof pkg;
+    } catch {
+      return "agent";
+    }
+    const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+    if ("@flow-engineer/flow" in deps || existsSync(join(dir, "agent", "AGENTS.md")) || !Object.keys(deps).length) return "agent";
+    return "code";
+  }
+  let entries: string[] = [];
+  try {
+    entries = readdirSync(dir).filter((e) => !e.startsWith("."));
+  } catch {}
+  return entries.length ? "code" : "empty";
+}
+
+/** Refuses a folder that is not a Flow Framework agent's, before anything signs in or is minted. */
 export function agentFolder(dir: string): void {
-  if (existsSync(join(dir, "package.json"))) return;
-  throw new Stop("not_an_agent_folder", `${dir} has no package.json, so it is not an agent's folder yet (its keys would land in the wrong .env). Make the agent here first (it starts from the café example), or cd into your agent's folder.`,
+  const kind = folderKind(dir);
+  if (kind === "agent") return;
+  if (kind === "code") {
+    throw new Stop("not_an_agent_folder", `${dir} has no Flow Framework agent, and this command is for one. For the Messaging API in this codebase, ${NEXT.setup} writes FLOW_MESSAGING_KEY to .env.`,
+      MESSAGING_DOCS, EXIT.usage);
+  }
+  throw new Stop("not_an_agent_folder", `${dir} is empty, so it is not an agent's folder yet (its keys would land in the wrong .env). Make the agent here first (it starts from the café example), or cd into your agent's or your app's folder.`,
     `${RUN} init`, EXIT.usage);
+}
+
+/** Where a codebase that is not a Framework agent is connected to the Messaging API. */
+const MESSAGING_DOCS = "https://flow.engineer/docs/unified-messaging-api/coding-agents";
+const SIMULATED_DOCS = "https://flow.engineer/docs/unified-messaging-api/concepts/test-and-live-mode#simulated-contacts-test-without-a-phone";
+
+/** The Messaging SDK's install command for the codebase in `dir`, when its language has one. */
+function messagingInstall(dir: string): string | undefined {
+  const has = (f: string) => existsSync(join(dir, f));
+  if (has("package.json")) return "npm install @flow-engineer/messaging";
+  if (["requirements.txt", "pyproject.toml", "setup.py", "Pipfile"].some(has)) return "pip install flow-messaging";
+  try {
+    if (readdirSync(dir).some((f) => f.endsWith(".py"))) return "pip install flow-messaging";
+  } catch {}
+  return undefined;
+}
+
+/** setup's next steps in a codebase that is not a Framework agent: the SDK, the docs page, a simulated contact, then a phone. */
+export function messagingNext(dir: string): string[] {
+  const install = messagingInstall(dir);
+  return [
+    ...(install ? [install] : []),
+    `connect your code to the Messaging API (it answers message.received events): ${MESSAGING_DOCS}`,
+    `test it with a simulated contact, no phone: ${SIMULATED_DOCS}`,
+    "text a link above from a phone while your code runs",
+  ];
 }
 
 /**
@@ -720,7 +777,8 @@ interface SetupOptions {
 
 /** The agent's name as setup sends it: the server takes 1 to 64 letters, digits, spaces, -, _ and ., so a package's scope and other characters go. */
 function agentName(dir: string): string {
-  const named = (JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { name?: string }).name ?? basename(dir);
+  const file = join(dir, "package.json");
+  const named = (existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { name?: string }).name : undefined) ?? basename(dir);
   return named.replace(/^@[^/]*\//, "").replace(/[^A-Za-z0-9 ._-]/g, "-").slice(0, 64) || "my-agent";
 }
 
@@ -1052,6 +1110,7 @@ async function setupEnv(options: SetupOptions, json: boolean, out: Out, say: Say
     return { answer: {} as SetupAnswer, warnings: [] };
   }
   const dir = process.cwd();
+  if (folderKind(dir) === "code") return messagingSetup(options, json, out, say, dir);
   agentFolder(dir);
   const { token, url } = signedIn();
   const { file, lines, before } = dotenvFile(dir);
@@ -1248,6 +1307,98 @@ async function setupEnv(options: SetupOptions, json: boolean, out: Out, say: Say
   return { answer, warnings };
 }
 
+/** Adds the file to the folder's .gitignore (made if there is none) unless a line there already names it. */
+export function ignoreFile(dir: string, name: string): "added" | "present" {
+  const file = join(dir, ".gitignore");
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const lines = text.split("\n").map((l) => l.trim());
+  const covering = [name, `/${name}`, ".env*", "/.env*", ...(name === ".env" ? [] : [".env.*", "/.env.*"])];
+  if (lines.some((l) => covering.includes(l))) return "present";
+  writeFileSync(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}${name}\n`);
+  return "added";
+}
+
+/** What setup writes in a codebase that is not a Framework agent: the Messaging API's key, the shared senders, the project. */
+const MESSAGING_ENV = new Set<string>([SETUP_ENV.messaging_key, SETUP_ENV.telegram_sender, SETUP_ENV.whatsapp_sender, SETUP_ENV.imessage_sender, PROJECT_ENV, WORKSPACE_ENV]);
+
+/**
+ * setup in a codebase that is not a Flow Framework agent (folderKind "code": a Python bot, a Node
+ * app without the Framework): only the Messaging API's part. FLOW_MESSAGING_KEY and the shared
+ * senders go to .env (and .env to .gitignore); the Framework's keys are named as had, so none is
+ * made, and so is a model key, so no trial model credit is claimed for it. Its next steps are the
+ * Messaging API's (the SDK, the docs page, a simulated contact), never npm start or flow init.
+ */
+async function messagingSetup(options: SetupOptions, json: boolean, out: Out, say: Say, dir: string): Promise<{ answer: SetupAnswer; warnings: string[] }> {
+  const { token, url } = signedIn();
+  const { file, lines, before } = dotenvFile(dir);
+  const envProject = before.get(PROJECT_ENV) || undefined;
+  const project = options.project ?? envProject;
+  const switching = options.project !== undefined && options.project !== envProject;
+  const workspace = options.workspace ?? (switching ? undefined : before.get(WORKSPACE_ENV) || undefined);
+  const rotate = options.rotate.includes("messaging") || options.rotate.includes("all");
+  const have = [FLOW_KEY, SETUP_ENV.cloud_key, SETUP_ENV.traces_key, MODEL_KEY_NAMES[0]!,
+    ...(before.get(SETUP_ENV.messaging_key) && !rotate && !switching ? [SETUP_ENV.messaging_key] : [])];
+  const withWorkspace = (fields: Record<string, unknown>) =>
+    workspace !== undefined && typeof fields.workspace_id === "string" && fields.workspace_id ? { ...fields, [WORKSPACE_FIELD]: fields.workspace_id } : fields;
+  const entries = (fields: Record<string, unknown>) => envEntries(withWorkspace(fields)).filter(([n]) => MESSAGING_ENV.has(n));
+  const replace = (n: string) => switching || options.replace || n === PROJECT_ENV || n === WORKSPACE_ENV || (rotate && n === SETUP_ENV.messaging_key);
+  const warnings: string[] = [];
+  let answer: SetupAnswer;
+  try {
+    answer = await setup(url, token, {
+      name: agentName(dir), hostname: folderHost(), channels: [...CHANNELS], have,
+      ...(workspace !== undefined ? { workspace } : {}), ...(rotate ? { rotate: ["messaging_key"] } : {}), ...(project ? { project } : {}), ambiguous: "refuse",
+    });
+  } catch (error) {
+    if (error instanceof LoginRefused && project && (error.code === "project_not_found" || error.code === "not_a_member")) throw projectRefused(error, project, options.project !== undefined);
+    // Messaging's part came (a join code) and only the dashboard's failed: the key is all this folder needs.
+    if (error instanceof LoginRefused && typeof error.fields.join_code === "string" && error.fields.join_code && typeof error.fields.messaging_key === "string") {
+      const { error: _code, error_description: _why, next: _fix, ...rest } = error.fields;
+      answer = rest as unknown as SetupAnswer;
+    } else {
+      if (error instanceof LoginRefused) writeEnv(file, lines, before, entries(error.fields), replace);
+      throw error;
+    }
+  }
+  const fields = answer as unknown as Record<string, unknown>;
+  warnings.push(...warningsOf(fields));
+  const answered = projectOf(fields);
+  if (options.project !== undefined && answered && answered.id !== options.project) {
+    throw new Stop("project_unsupported", `flow.engineer set up project ${answered.id}, not ${options.project}, so nothing was written to .env.`, undefined, EXIT.refused);
+  }
+  const written = writeEnv(file, lines, before, entries(fields), replace);
+  const gitignore = existsSync(file) ? ignoreFile(dir, ".env") : "present";
+  printWarnings(warnings);
+  const open = CHANNELS.filter((c) => typeof fields[`${c}_sender`] === "string");
+  const displayName = agentDisplayName(dir);
+  const links = answer.join_code
+    ? Object.fromEntries(open.map((c) => [c, namedPage(answer.try_urls?.[c] ?? (c === "telegram" && answer.try_url ? answer.try_url : tryLink(url, answer.join_code!, c)), displayName)]))
+    : {};
+  const direct: Record<string, DirectLink> = {};
+  for (const c of Object.keys(links)) {
+    const found = await directLink(links[c]!).catch((error: unknown) => (error instanceof Stop ? undefined : Promise.reject(error)));
+    if (found) direct[c] = found;
+  }
+  const trial = answer.trial ? Object.fromEntries(Object.entries(answer.trial).filter(([c]) => open.includes(c))) : null;
+  const next = written.some((w) => w.name === SETUP_ENV.messaging_key) || before.get(SETUP_ENV.messaging_key) ? messagingNext(dir) : [NEXT.setup];
+  if (json) {
+    out({
+      mode: "messaging", agent: answer.agent_id ?? null, env_written: { ".env": written }, minted: answer.minted ?? [], gitignore,
+      project: answered ? { id: answered.id, name: answered.name ?? null, workspace: answered.workspace ?? null } : null,
+      dashboard_url: answer.dashboard_url ?? null, try_urls: links, direct_links: Object.fromEntries(Object.entries(direct).map(([c, d]) => [c, d.link])),
+      join_message: Object.values(direct)[0]?.message ?? null, account_trial: trial, next, warnings,
+    });
+  }
+  say("No Flow Framework agent in this folder, so setup wrote only what the Messaging API needs. In .env:");
+  for (const w of written) say(`  ${w.name}=${w.value}  ${w.action}${w.action === "kept" ? " (yours differs; --replace takes the new one)" : ""}`);
+  if (gitignore === "added") say("Added .env to .gitignore.");
+  if (answered) say(`Project: ${projectLine(answered)}`);
+  for (const c of Object.keys(links)) say(`On ${CHANNEL_NAME[c]}: ${direct[c] ? `${direct[c]!.link} (on a computer: ${links[c]})` : links[c]}${trialNote(trial?.[c])}`);
+  if (Object.keys(links).length) say(`${open.includes("telegram") ? "On Telegram, open the link and press Start; on" : "On"} the others, send the message it fills in. Your code answers while it runs; it cannot write first.`);
+  say(`Next: ${next.join(", then ")}`);
+  return { answer, warnings };
+}
+
 /** iMessage's count of the people it may reach on the trial (an older answer's `contacts`), as a line; undefined when the answer had none. */
 function peopleLine(t: { contacts?: { limit: number; used: number } } | undefined): string | undefined {
   const people = t?.contacts;
@@ -1425,6 +1576,9 @@ async function status(json: boolean, out: Out, say: Say): Promise<void> {
     ...(!joinCode || !value(SETUP_ENV.messaging_key) ? [NEXT.link] : CHANNELS.filter((c) => channels[c]!.open && !channels[c]!.sender).map((c) => `${NEXT.link} --channel ${c}`)),
     ...(model.report.set && !model.next && !deployed.length ? ["npm start"] : []),
   ];
+  // A codebase that is not a Framework agent: the Messaging API's steps, no model key, npm start or deploy.
+  const code = folderKind(process.cwd()) === "code";
+  if (code) next.splice(0, next.length, ...(value(SETUP_ENV.messaging_key) && messagingTaken !== false ? messagingNext(process.cwd()) : [`${NEXT.setup}${messagingTaken === false ? " --rotate messaging" : ""}`]));
   const plans = plansNext(Object.fromEntries(CHANNELS.map((c) => [c, channels[c]!.trial])));
   // The project .env names, with its name and workspace when flow.engineer said them just now.
   const projectId = value(PROJECT_ENV);
@@ -1438,8 +1592,9 @@ async function status(json: boolean, out: Out, say: Say): Promise<void> {
   const environments = envLines(process.cwd());
   if (json) out({ model_key: model.report, flow_key: { set: Boolean(value(FLOW_KEY)) }, workspace, signed_in: account ? { email: account.email, account: account.account } : false, join_code: joinCode, messaging_key: Boolean(value(SETUP_ENV.messaging_key)), messaging_key_taken: messagingTaken, channels, deployed, next, plans: plans ?? null, project, environments });
   if (model.report.env && model.report.env !== FLOW_KEY) say(value(FLOW_KEY) ? `${FLOW_KEY} is set.` : `${FLOW_KEY}: not set yet (${RUN} setup writes it).`);
-  say(model.line);
-  if (messagingTaken === false) say(`${SETUP_ENV.messaging_key} is not a key Flow Messaging knows (revoked, or from another server): npm start cannot reach Telegram, WhatsApp or iMessage with it.`);
+  if (code) say("No Flow Framework agent in this folder: it uses the Messaging API.");
+  else say(model.line);
+  if (messagingTaken === false) say(`${SETUP_ENV.messaging_key} is not a key Flow Messaging knows (revoked, or from another server): ${code ? "your code" : "npm start"} cannot reach Telegram, WhatsApp or iMessage with it.`);
   say(project ? `Project: ${projectLine({ id: project.id, name: project.name ?? "", workspace: project.workspace ?? { id: "", name: "" } })}` : `Project: none in .env yet (${RUN} setup or ${RUN} projects use <id> writes ${PROJECT_ENV})`);
   say(`Workspace: ${workspaceLine ?? `not known here (${RUN} setup names it)`}`);
   say(account ? `Signed in as ${account.email}.` : current ? "Not signed in here (or flow.engineer could not be reached)." : "Not signed in.");
@@ -1452,7 +1607,7 @@ async function status(json: boolean, out: Out, say: Say): Promise<void> {
   for (const e of Object.keys(ENV_FILES) as EnvName[]) say(envLineText(e, environments[e]));
   if (next.length) say(`Next: ${next.join(", then ")}`);
   if (plans) say(`Next: ${plans.message}`);
-  say(deployed.length ? `Deployed from this folder to ${deployed.join(" and ")}: ${RUN} deploy status shows what is live.` : DEPLOY_HINT);
+  if (!code) say(deployed.length ? `Deployed from this folder to ${deployed.join(" and ")}: ${RUN} deploy status shows what is live.` : DEPLOY_HINT);
 }
 
 /** What one environment's file sets for Messaging: each channel's sender, and the key's mode (never its value). */
@@ -1558,6 +1713,15 @@ function dotenvValue(): (name: string) => string | undefined {
  * whose Messaging part came goes on the same way, with one warning (setupEnv).
  */
 async function link(options: LinkOptions, json: boolean, out: Out, say: Say): Promise<void> {
+  // A codebase that is not a Framework agent: setup's Messaging part, which says each channel's link.
+  if (folderKind(process.cwd()) === "code") {
+    if (!(await signedInAccount(loginUrl()))) {
+      say("Not signed in to flow.engineer yet: signing in first.");
+      await login({ noBrowser: options.noBrowser, wait: false, noWait: false, force: true, timeoutSeconds: options.timeoutSeconds, resume: { then: NEXT.link } }, json, out, say);
+    }
+    await setupEnv({ replace: false, rotate: [], ci: false, workspace: options.workspace }, json, out, say);
+    return;
+  }
   const again = `${NEXT.link}${options.channel === "telegram" ? "" : ` --channel ${options.channel}`}`;
   const what = CHANNEL_NAME[options.channel]!;
   const needsSender = options.channel !== "telegram";
