@@ -38,3 +38,14 @@ test("Pip builds as Flow's hosting builds it: its store, and Flow Messaging's ch
     process.env = saved;
   }
 });
+
+test("Pip runs on a business run's clock: buildAgent passes options.testing on to createAgent, so the time the model is told is the test's", async () => {
+  const told: string[] = [];
+  const seeing: Model = { complete: async (request) => { told.push(request.system); return { text: null, toolCalls: [] }; } };
+  const agent = buildAgent({ model: seeing, testing: { now: () => Date.parse("2031-03-03T15:00:00Z"), scheduleCheckMs: 0 } });
+  agent.attachPlayground(() => undefined);
+  const taken = await agent.simulate({ person: "+15555550101", channel: "web", message: "are you open?" });
+  await agent.conversation(taken!.conversationId)?.whenIdle();
+  assert.ok(told.length > 0, "the model was asked");
+  assert.match(told[0]!, /2031/);
+});

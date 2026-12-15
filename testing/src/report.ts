@@ -18,6 +18,8 @@ export interface ReportError {
   /** The cloud's code for it, such as spend_cap or rate_limited. */
   type: string | null;
   retryAfterSeconds: number | null;
+  /** What to run about it, when the CLI knows (a CI key Flow does not know: setup --rotate cloud). */
+  next?: string;
 }
 
 export interface ReportRun {

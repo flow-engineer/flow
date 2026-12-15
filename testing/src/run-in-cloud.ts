@@ -275,7 +275,7 @@ function ended(s: Session, run: Run): number {
 /** An error of the cloud as a failure line and exit status. */
 function refusal(fail: ReturnType<typeof failer>, error: unknown, id = ""): number {
   if (error instanceof Gone) return fail("not_found", `Flow's cloud has no run ${id}. It may belong to another agent or workspace, or be too old to be kept: flow test --run-in-cloud starts a new one.`, 1);
-  if (error instanceof Refused) return fail(error.code, error.message, error.status === 413 ? 1 : 3);
+  if (error instanceof Refused) return fail(error.code, error.message, error.status === 413 ? 1 : 3, error.next);
   if (error instanceof NetworkError) return fail("network", `Could not reach the cloud: ${error.message}.${id ? ` The run ${id} goes on there: flow test attach ${id}.` : ""}`, 2);
   return fail("internal", `flow test failed: ${(error as Error).message}`, 1);
 }
@@ -423,6 +423,12 @@ export async function runCli(command: "attach" | "stop", argv: string[], env: No
   if (parsed.positionals.length > 1) return fail("usage", `flow test ${command} takes one run id.`, 1);
   const picked = pickRun(dir, parsed.positionals[0]);
   if (!picked) return fail("usage", `No run to ${command}: ${RUNS_DIR} holds none. Pass the run id (trn_...) that flow test --run-in-cloud printed.`, 1);
+  // A session `flow test` plays from this machine is not a cloud run: it lives only while that command is connected.
+  if (picked.id.startsWith("tse_")) {
+    return fail("local_session", `${picked.id} is a test session that flow test plays from this machine, not a run in Flow's cloud (flow test --run-in-cloud), so there is nothing here to ${command}. ${command === "stop"
+      ? "End the flow test that plays it (Ctrl-C, or stop its process): the cloud stops the session by itself within 2 minutes once no flow test is connected, and keeps what finished."
+      : "Its results are in .flow/last-session.json once it ends; flow show last reads a run of it."}`, 1);
+  }
   const { key, api } = cloudOf(dir, env, parsed.values.cloud ?? picked.cloud, hooks.waits);
   if (!key) return fail("no_ci_key", "Set FLOW_FRAMEWORK_CLOUD_KEY to your agent's CI key (oci_...), in the environment or the agent's .env.", 2, "flow setup");
   const s: Session = { dir, api, io, json, wait: hooks.wait ?? sleep };

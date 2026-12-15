@@ -101,8 +101,11 @@ before you hand it back; run them yourself, and do not offer them to the owner a
   `Next: run npx @flow-engineer/flow setup to get Flow's free trial credit, or add your own key.`
   (`chat --json`: `{"error":{"code":"no_model_key","message":...,"next":"npx @flow-engineer/flow setup"}}`),
   and `init`, `setup`, `link` and `status` say so too, with the way to get one first in `next`.
-  Each folder's `setup` makes its own `FLOW_KEY` (the credit is the account's);
-  `setup --rotate key` replaces a leaked one (the old one works 24 h more; `--now` ends it at once).
+  Each folder's `setup` makes its own keys (`FLOW_KEY`, the test cloud and traces keys and the Messaging
+  key; the credit is the account's): Flow names them after the machine and the folder (`cli:<host>-<8 hex>`),
+  so setting up another folder or worktree of the same project, on this machine or another, never
+  replaces them. `setup --rotate key` replaces this folder's own (the old one works 24 h more; `--now`
+  ends it at once).
 - With a test traces key (`otk_test_`, the Staging dashboard), `setup` also writes
   `FLOW_FRAMEWORK_TRACES_CONTENT=1` below it, under a comment saying it sends message text there (each model call's full prompt, tools and answer too)
   and that 0 sends metadata only, so playground and phone chats can be read and graded. It never
@@ -119,20 +122,24 @@ before you hand it back; run them yourself, and do not offer them to the owner a
   `projects use <id>` with the one they pick. See [Projects and lines](#projects-and-lines).
 - `status` reports `FLOW_KEY` and the model key (never their values; `flow_key.set` in `--json`; with
   `FLOW_KEY` the model's key, the credit left from Flow, `model_key.flow_credit`; a key Flow does not
-  know gets `setup --rotate key`), the project (`project`: `FLOW_FRAMEWORK_PROJECT` with its name and
+  know gets `setup --rotate key`), whether Flow Messaging takes `FLOW_MESSAGING_KEY` (`messaging_key_taken`:
+  `false` when it is unknown or revoked, as `npm start`'s 4401 says, and `next` gets `setup --rotate messaging`;
+  `null` when there is none or Messaging could not be asked), the project (`project`: `FLOW_FRAMEWORK_PROJECT` with its name and
   workspace when signed in, else null), the workspace (`FLOW_FRAMEWORK_WORKSPACE`, else `personal`), the sign-in, each channel's sender in `.env`,
   the lines each environment's file sets (`environments.local|staging|production`: `file`, `exists`,
   `senders`, `messaging_key` `live|test|set|null`, never a value)
   and, signed in, which channels are open now with their trial counts. It writes nothing.
 - `chat` builds the agent from `src/agent.ts` and writes as its first test person. Each reply is
   printed (`agent: ...`) once the turn is over; `--json` gives one JSON line per thing it sends.
+  `--channel telegram` (or `imessage`) chats as on Flow Messaging's Telegram (or iMessage): `buildAgent`
+  gets that channel in `channels`, as under `npm start`; nothing is sent to Flow.
 - `link` does the rest when the folder is not set up (no `FLOW_FRAMEWORK_JOIN_CODE` or
   `FLOW_MESSAGING_KEY` in `.env`, or no sender for the WhatsApp or iMessage link asked for): it
   runs `login` (opens the owner's browser itself and prints the link and code at once), then
   `setup` (writes the keys and each open channel's sender into `.env`, and the chosen channel's
   page as `FLOW_FRAMEWORK_TRY_URL`), then prints the link and that channel's free-trial line only.
   `--channel telegram|whatsapp|imessage` picks the channel (Telegram by default). Run it in the
-  agent's folder: `setup` and `link` refuse a folder with no `package.json` (`not_an_agent_folder`).
+  agent's folder: `setup` and `link` refuse a folder with no `package.json` (`not_an_agent_folder`, exit 1, `next`: `npx @flow-engineer/flow init`, which makes the agent there first).
 - A channel that is not open yet is said once ("iMessage isn't open yet; here are your Telegram
   and WhatsApp links"), with the open channels' links, and exits 0: `link --json` then has
   `not_open` (the channel asked for), `links` (each open channel's) and `url`/`channel` for the
@@ -241,8 +248,11 @@ the hint and the plans link rather than retrying. Test keys keep working meanwhi
 - Never ask the owner to paste a key into the chat, and never print, read aloud or commit `.env`.
   `setup` writes the keys itself and prints only their last 4 characters.
 - The model key: Flow's trial key from `setup`, or the owner's own, typed into `.env` themselves.
-- `setup --rotate cloud,traces,messaging,model` (or `all`) makes those keys again and replaces
-  their lines in `.env`.
+- `setup --rotate key,cloud,traces,messaging` (or `all`) makes those keys of this folder again and
+  replaces their lines in `.env`. A key Flow refuses as unknown or revoked (401) is kept by a plain
+  `setup`, so the refusal names the one to make again: `setup --rotate cloud` for the CI key
+  (`flow test`, `flow show`, `flow deploy`), `--rotate key` for `FLOW_KEY`, `--rotate traces` for the
+  traces key, `--rotate messaging` for the Messaging key (`npm start`'s 4401).
 - `setup` keeps every value already in `.env` (`--replace` takes the new ones), but a name there
   with no value (`cp .env.example .env`) counts as missing and is filled on its own line. Keys
   flow.engineer made are written even when the rest of setup fails, since they are shown only once.

@@ -54,7 +54,7 @@ import { CHAT_LINE, chatCli } from "./chat.ts";
 import { RECORDS_LINE, recordsCli } from "./records.ts";
 import { CONVERSATIONS_LINES, conversationsCli, Failed, failed, INSIGHTS_LINES, insightsCli, issuesCli } from "./conversations.ts";
 import { TEMPLATES_LINE, templatesCli, templateWarnings } from "./templates.ts";
-import { KEYS_HELP } from "./cloud-call.ts";
+import { keyHelp, KEYS_HELP, rotateNext } from "./cloud-call.ts";
 import { PULL_LINE, pullCli } from "./pull.ts";
 import type { TemplateDefinition } from "../../src/types.ts";
 import { CLI_RELEASE_LINE, cliReleaseCli, cloudOf, DEPLOY_LINE, deployCli, logsCli } from "./deploy.ts";
@@ -224,7 +224,7 @@ function nextSteps(): string {
   const steps = [
     `npx @flow-engineer/flow link --channel telegram (or whatsapp, imessage): signs in, writes the keys\n     into .env (FLOW_KEY pays for the model on Flow's free trial credit; ${hasModelKey(process.env) ? "your own model key in .env still wins" : "or put your own model key in .env"}) and prints the link for your phone`,
     `npm start, and open the link it prints: try it in the playground as its test people, channels side by side;\n     keep it running and text it from your phone`,
-    `Tell your coding agent what to build: its skills are in .claude/skills/`,
+    `Tell your coding agent what to build. Until it does, the agent is still the café: AGENTS.md lists the files to rewrite\n     (the prompt, tools, CLI, skills and tests), then npx @flow-engineer/flow check; its skills are in .claude/skills/`,
   ];
   return steps.map((step, i) => `  ${i + 2}. ${step}`).join("\n");
 }
@@ -380,7 +380,7 @@ async function askDisplayName(given: string | undefined, packageName: string): P
 
 const namedLine = (dir: string) => {
   const displayName = (JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { displayName?: string }).displayName;
-  return `People call it "${displayName}" (package.json displayName, and its prompt agent/AGENTS.md): a phone reaches it with "Join ${displayName} (ref <code>)".`;
+  return `People call it "${displayName}" (package.json displayName, and the name in its prompt agent/AGENTS.md; the rest of the prompt is still the café's): a phone reaches it with "Join ${displayName} (ref <code>)".`;
 };
 
 const displayNameFlag = (values as { "display-name"?: string })["display-name"];
@@ -593,7 +593,8 @@ function reportStop(done: RunSummary[], reason: string, link: string, ended: End
   for (const run of done) printRun(run);
   endedEarly(done, reason, console.error);
   if (link) console.error(link);
-  if (ended === "interrupted" && link) console.error(`the cloud keeps playing; stop it from the dashboard: ${link}`);
+  // The cloud stops a session whose flow test is gone (no stream for 2 minutes), so nothing is left to stop.
+  if (ended === "interrupted") console.error("The cloud stops this session by itself within 2 minutes, now that nothing is connected to it; the runs that finished are kept.");
   saveSession(ended, done, link, console.error);
 }
 
@@ -635,11 +636,21 @@ try {
   // Once the session has opened, the reason is said with how many runs it left unplayed.
   if (sessionId) endedEarly(seen, reason, console.error);
   else console.error(reason);
+  // The cloud refused the key: which key it read, and the command that makes it again.
+  const refusedStatus = reportError(error, reason).status;
+  const found = ciKey ? { kind: "ci_key" as const, name: "FLOW_FRAMEWORK_CLOUD_KEY", where: "the environment or .env", value: ciKey } : undefined;
+  if (found && (refusedStatus === 401 || refusedStatus === 403)) {
+    console.error(keyHelp("flow test", found, { status: refusedStatus }));
+    const next = rotateNext(found, { status: refusedStatus });
+    if (next) console.error(`Next: ${next}`);
+  }
   endedInvalid = sessionInvalid(error, files.filter((f) => f.path.startsWith("scenarios/")).map((f) => ({ scenario: f.path.slice("scenarios/".length, -".yaml".length), path: f.path })));
   if (endedInvalid) for (const line of sessionInvalidLines(endedInvalid)) console.error(line);
   // The cloud stopped a session that had opened: what finished is kept, the rest is not_played.
   saveSession("stopped", seen, dashboard, console.error);
-  end(stoppedOutcome(error, sessionId !== ""), { received: seen, error: reportError(error, reason) });
+  const failure = reportError(error, reason);
+  const next = found && failure.status ? rotateNext(found, { status: failure.status }) : undefined;
+  end(stoppedOutcome(error, sessionId !== ""), { received: seen, error: next ? { ...failure, next } : failure });
 }
 
 say("");

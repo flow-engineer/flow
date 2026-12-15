@@ -77,7 +77,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { log, type EventSink, type FlowEvent } from "./events.ts";
-import { setting } from "./names.ts";
+import { RUN, setting } from "./names.ts";
 
 export interface TracesOptions {
   /** The traces endpoint's base URL; traces go to `<url>/v1/traces`. */
@@ -400,7 +400,9 @@ export function traces(options: TracesOptions, agent: TracedAgent): Traces {
         // shown, so a refusal that lasts a whole session names what to fix. It is Flow's own text, never the key.
         const why = parseJson(answer)?.message;
         const said = typeof why === "string" && why.trim() ? `: ${why.trim().slice(0, 300)}` : "";
-        return warnOnce(`http ${response.status}`, `the traces endpoint refused traces (HTTP ${response.status}${said})`);
+        // A test traces key (or test FLOW_KEY) from setup that Flow no longer knows: setup keeps a key .env has, so it is made again by --rotate.
+        const rotate = response.status !== 401 ? "" : options.key.startsWith("otk_test_") ? "traces" : options.key.startsWith("flow_test_") ? "key" : "";
+        return warnOnce(`http ${response.status}`, `the traces endpoint refused traces (HTTP ${response.status}${said})${rotate ? `; to make this folder's key again: ${RUN} setup --rotate ${rotate}` : ""}`);
       }
       const rejected = Number(parseJson(answer)?.partialSuccess?.rejectedSpans ?? 0);
       if (rejected > 0) warnOnce("partial", `the traces endpoint rejected ${rejected} span(s) of a trace`);

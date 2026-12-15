@@ -2,6 +2,46 @@
 
 Every release's changes, and a **Migration notes** section for each ([docs/releasing.md](docs/releasing.md)).
 
+## 0.24.0 (15 Dec 2026)
+
+### Fixed
+
+- **Each folder has its own keys.** `flow setup` now names this folder's keys `cli:<machine>-<8 hex>` (a hash of the
+  folder's path) instead of `cli:<machine>`. Before, setting up a second agent folder on the same machine and project
+  revoked the first folder's CI, traces and Messaging keys, and its FLOW_KEY once flow.engineer counts keys by folder.
+  The first folder then got 401s from `flow show`, `flow test`, traces and `npm start`. `--rotate` still replaces
+  this folder's own keys, and only those.
+- **A 401 names the key to make again.** `flow test`, `flow deploy`, `flow show` and the traces warning say which key
+  Flow does not know (revoked, or from another server) and print `next: flow setup --rotate <cloud|key|traces>`
+  (`next` in `--json`). The café starter's `npm start` names `--rotate messaging`.
+- **`flow status` checks the Messaging key.** It asks Flow Messaging whether `FLOW_MESSAGING_KEY` is known. If it is
+  not, `status` says so and `next` includes `messaging` (`setup --rotate key,messaging`). `--json` has
+  `messaging_key_taken` (true, false, or null when Messaging could not be reached).
+- **`flow setup` in a folder that is not an agent's** prints `next: flow init` (make the agent here), not a command
+  that fails the same way.
+- **A renamed starter says it is still the café.** After `--display-name`, setup warns that the rest of
+  `agent/AGENTS.md` is still Bean & Leaf's. The starter's AGENTS.md and `new`/`init` list the files to rewrite.
+  `flow check` explains an error in `src/cli.ts` (the café's tool commands).
+- **Stopping a `flow test` session.** `flow test stop tse_…` explains that a local session ends with Ctrl-C (or by
+  stopping its process) and that the cloud stops it by itself within 2 minutes. The Ctrl-C message says the same.
+- **The café and listing starters take the test clock.** Their `buildAgent` passes `testing` to `createAgent`, so a
+  scenario's `now:` and a business run's `wait:` drive the agent's clock (opening hours, reminders).
+
+### New
+
+- **`flow chat --channel telegram|imessage`** chats with the agent as it is built for that channel, so a prompt or
+  tool that depends on the channel can be tried locally. Nothing is sent to a real chat.
+
+### Migration notes
+
+- Keys made by older versions (`cli:<machine>`) are left alone: they keep working and still count toward the limits
+  (5 active CI or traces keys per kind per project, 10 Messaging test keys per app). Run `flow setup --rotate` in
+  each folder to give it its own keys, and revoke old `cli:<machine>` keys on the dashboard if a limit is reached.
+- An agent made from the café or listing starter before 0.24.0 can add `testing?: Partial<AgentOptions>` to its
+  `buildAgent` options and spread `...options.testing` into `createAgent` to get the test clock in business runs.
+- Scripts that match `flow status --json` or error texts: `status` adds `messaging_key_taken`, and errors may carry
+  `next`.
+
 ## 0.23.0 (14 Dec 2026)
 
 ### New

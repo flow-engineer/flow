@@ -251,7 +251,7 @@ test("Ctrl-C prints the same partial report, keeps what finished, and exits 130"
     assert.equal(code, 130);
     assert.match(out, /All 1 runs finished before the session ended: interrupted/);
     assert.match(out, /http:\/\/dash\/s/);
-    assert.match(out, /the cloud keeps playing; stop it from the dashboard: http:\/\/dash\/s/);
+    assert.match(out, /The cloud stops this session by itself within 2 minutes, now that nothing is connected to it/);
     assert.match(out, /^Results: \.flow\/last-session\.json/m);
     const last = lastSession(dir);
     assert.equal(last.ended, "interrupted");
@@ -293,6 +293,24 @@ test("the cloud's refusal exits 3: an open refused for the spend cap is not sent
     assert.match(result.out, /the cloud stopped the session: spend_cap/);
     assert.equal(lastSession(dir).ended, "stopped");
   } finally { ended.close(); }
+});
+
+test("an open refused for a CI key the cloud does not know names the key and the --rotate that makes it again, as Next and in --json", { timeout: 15_000 }, async () => {
+  const server = createServer((req, res) => {
+    req.resume();
+    res.writeHead(401, { "content-type": "application/json" }).end('{"error":{"type":"unauthenticated","message":"the CI key is unknown or revoked"}}');
+  });
+  const local = await new Promise<{ url: string; close: () => void }>((done) => {
+    server.listen(0, "127.0.0.1", () => done({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => { server.closeAllConnections(); server.close(); } }));
+  });
+  try {
+    const refused = await cliStreams(["test", "--cloud", local.url, "--json"], agentDir(), { FLOW_FRAMEWORK_CLOUD_KEY: "oci_revokedcikeyvalue7Qw2" });
+    assert.equal(refused.code, 3, refused.out);
+    assert.match(refused.stderr, /flow test reads with the agent's CI key[^]*It found FLOW_FRAMEWORK_CLOUD_KEY=oci_…7Qw2/);
+    assert.match(refused.stderr, /^Next: npx @flow-engineer\/flow setup --rotate cloud$/m);
+    assert.equal(JSON.parse(refused.stdout).error.next, "npx @flow-engineer/flow setup --rotate cloud");
+    assert.ok(!refused.out.includes("revokedcikeyvalue"));
+  } finally { local.close(); }
 });
 
 test("with --json, every exit prints one report on stdout and every other line on stderr", { timeout: 20_000 }, async () => {

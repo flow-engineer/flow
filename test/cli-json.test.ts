@@ -175,7 +175,7 @@ test("a refused key's error names the key the command reads, where it was found,
   try {
     const dir = agentFolder([`FLOW_KEY=${FLOW_KEY}`, `FLOW_FRAMEWORK_CLOUD_KEY=${CI_KEY}`, `FLOW_FRAMEWORK_CLOUD=${fake.url}`]);
     const conversations = await flow(["conversations", "--json"], dir);
-    assert.match(JSON.parse(conversations.stdout).error.message, /flow conversations reads with the agent's Flow key, FLOW_KEY .*\nIt found FLOW_KEY=flow_test_…9Az1 in \.env in this folder\.\nGet the right one: npx @flow-engineer\/flow setup/s);
+    assert.match(JSON.parse(conversations.stdout).error.message, /flow conversations reads with the agent's Flow key, FLOW_KEY .*\nIt found FLOW_KEY=flow_test_…9Az1 in \.env in this folder\.\nFlow does not know it \(revoked, or from another server\), and setup keeps a key \.env has: make it again with npx @flow-engineer\/flow setup --rotate key/s);
     const status = await flow(["deploy", "status"], dir, { FLOW_FRAMEWORK_CLOUD_KEY: CI_KEY });
     assert.match(status.stderr, /flow deploy reads with the agent's CI key, FLOW_FRAMEWORK_CLOUD_KEY \(oci_\.\.\..*\nIt found FLOW_FRAMEWORK_CLOUD_KEY=oci_…7Qw2 in the environment\./s);
   } finally { fake.close(); }

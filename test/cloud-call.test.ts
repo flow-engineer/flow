@@ -91,4 +91,8 @@ test("a refused key says which key the command reads, where it looked, what it f
   assert.match(scope, /A test key reads staging only: add --env staging\. Production reads need a live key: npx @flow-engineer\/flow setup --live writes FLOW_LIVE_KEY/);
   assert.doesNotMatch(scope, /ask Flow/);
   assert.equal(keyLabel("short"), "a key of another kind");
+  // The right kind of key, unknown or revoked: setup would keep it, so the line names the --rotate that makes it again.
+  const revoked = keyHelp("flow test", { kind: "ci_key", name: "FLOW_FRAMEWORK_CLOUD_KEY", where: ".env", value: "oci_revokedvalue1a2B" }, { status: 401 });
+  assert.match(revoked, /\nFlow does not know it \(revoked, or from another server\), and setup keeps a key \.env has: make it again with npx @flow-engineer\/flow setup --rotate cloud$/);
+  assert.doesNotMatch(revoked, /Get the right one/);
 });

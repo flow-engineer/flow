@@ -54,6 +54,8 @@ async function flowServer(tokenAnswers: Array<Record<string, unknown>> | (() => 
       return send(404, { error: "channel_not_open", error_description: "WhatsApp is not open on the sandbox yet.", next: "npx @flow-engineer/flow link --channel telegram" });
     }
     if (req.url === "/llm/framework/v1/credit") return send(options.credit?.status ?? 404, options.credit?.body ?? {});
+    // Flow Messaging's GET /v0/app (FLOW_MESSAGING_BASE_URL is this server): it knows only KEYS.messaging_key.
+    if (req.url === "/v0/app") return req.headers.authorization === `Bearer ${KEYS.messaging_key}` ? send(200, { id: "app_1" }) : send(401, { error: { type: "authentication", message: "API key unknown or revoked." } });
     const bearer = req.headers.authorization?.startsWith("Bearer fcli_");
     // Too many sign-ins from this address, once: 429 slow_down with a short Retry-After.
     if (req.url === "/cli/device" && options.deviceBusyOnce && seen.filter((r) => r.path === "/cli/device").length === 1) {
@@ -105,7 +107,7 @@ function run(args: string[], options: { url: string; config: string; cwd: string
 
 /** Starts the CLI with no terminal: stdin is a pipe left open and never written. */
 function start(args: string[], options: { url: string; config: string; cwd: string; env?: Record<string, string> }) {
-  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: options.config, XDG_CONFIG_HOME: options.config, FLOW_FRAMEWORK_LOGIN_URL: options.url, ...options.env };
+  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: options.config, XDG_CONFIG_HOME: options.config, FLOW_FRAMEWORK_LOGIN_URL: options.url, FLOW_MESSAGING_BASE_URL: options.url, ...options.env };
   return spawn(process.execPath, [cli, ...args], { cwd: options.cwd, env });
 }
 
@@ -622,6 +624,35 @@ test("--wait on a code past its expires_at that the server approved signs in; a 
   assert.equal(moved.lines[0]!.user_code, "BCDF-GHJK");
 });
 
+test("each folder's keys are its own: setup names them by the machine and the folder, the same on every run in one folder and different in another", async (t) => {
+  const flow = await flowServer();
+  t.after(flow.close);
+  const env = { FLOW_FRAMEWORK_TOKEN: TOKEN };
+  const [one, two] = [agentDir(), agentDir()];
+  const hosts: string[] = [];
+  for (const cwd of [one, one, two]) {
+    const result = await run(["setup", "--json", "--rotate", "cloud"], { url: flow.url, config: temp(), cwd, env });
+    assert.equal(result.code, 0, result.err);
+    hosts.push(setupCall(flow).body.hostname as string);
+  }
+  for (const host of hosts) assert.match(host, /^[A-Za-z0-9._-]{1,55}-[0-9a-f]{8}$/);
+  assert.equal(hosts[0], hosts[1], "one folder: the same name, so --rotate replaces its own keys");
+  assert.notEqual(hosts[0], hosts[2], "another folder: another name, so it never replaces the first one's");
+});
+
+test("status asks Flow Messaging whether it takes FLOW_MESSAGING_KEY; a revoked one is said, and next makes it again with FLOW_KEY's in one setup", async (t) => {
+  const flow = await flowServer([], 200, { credit: { status: 401, body: { error: { message: "This model key is not valid.", code: "invalid_api_key" } } } });
+  t.after(flow.close);
+  const cwd = agentDir();
+  writeFileSync(join(cwd, ".env"), `FLOW_KEY=${TRIAL}\nFLOW_MESSAGING_KEY=fk_test_revokedmessagingkey9Zz9\nFLOW_MESSAGING_TELEGRAM_SENDER=snd_tg\nFLOW_FRAMEWORK_JOIN_CODE=brave-otter-1\n`);
+  const out = await run(["status", "--json"], { url: flow.url, config: temp(), cwd });
+  assert.equal(out.code, 0, out.err);
+  assert.equal(out.lines[0]!.messaging_key_taken, false);
+  assert.equal(out.lines[0]!.next[0], "npx @flow-engineer/flow setup --rotate key,messaging");
+  assert.match(out.err, /^FLOW_MESSAGING_KEY is not a key Flow Messaging knows/m);
+  assert.ok(!out.out.includes("revokedmessagingkey") && !out.err.includes("revokedmessagingkey"));
+});
+
 test("setup and link refuse a folder with no package.json before signing in or minting anything", async (t) => {
   const flow = await flowServer();
   t.after(flow.close);
@@ -630,7 +661,8 @@ test("setup and link refuse a folder with no package.json before signing in or m
     const result = await run([command, "--json"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
     assert.equal(result.code, 1, result.err);
     assert.equal(result.lines.at(-1)!.error.code, "not_an_agent_folder");
-    assert.match(result.lines.at(-1)!.error.next, /npx @flow-engineer\/flow init/);
+    assert.equal(result.lines.at(-1)!.error.next, "npx @flow-engineer/flow init");
+    assert.match(result.err, /^Next: npx @flow-engineer\/flow init$/m);
     assert.ok(!existsSync(join(cwd, ".env")));
   }
   assert.equal(flow.seen.length, 0);
@@ -941,7 +973,8 @@ test("status says what the folder has and lacks, never a key's value; signed in,
 
   const out = await run(["status", "--json"], { url: flow.url, config: temp(), cwd });
   assert.equal(out.code, 0, out.err);
-  assert.equal(flow.seen.length, 0, "not signed in: nothing is asked of flow.engineer");
+  assert.deepEqual(flow.seen.map((r) => r.path), ["/v0/app"], "not signed in: only Flow Messaging is asked whether it takes the key");
+  assert.equal(out.lines[0]!.messaging_key_taken, true);
   assert.equal(out.lines[0]!.signed_in, false);
   assert.deepEqual(out.lines[0]!.model_key, { set: true, env: "OPENROUTER_API_KEY", flow_credit: null });
   assert.deepEqual(out.lines[0]!.flow_key, { set: false });
@@ -1136,6 +1169,13 @@ test("link and setup --display-name rename the agent: package.json's displayName
   assert.equal(setup.code, 0, setup.err);
   assert.match(setup.out, /^People call it "Ash" now \(package\.json displayName and agent\/AGENTS\.md\)\.$/m);
   assert.match(readFileSync(join(cwd, "agent", "AGENTS.md"), "utf8"), /^# Ash$/m);
+  assert.doesNotMatch(setup.out, /still the café's/, "a prompt that is the owner's own is not called the café's");
+
+  // A prompt still the starter café's: only its name changed, and it says so.
+  writeFileSync(join(cwd, "agent", "AGENTS.md"), "# Ash\n\nYou are Ash, the ordering assistant for Bean & Leaf, a small café.\n");
+  const cafe = await run(["setup", "--display-name", "Sunny Bakery"], { url: flow.url, config: temp(), cwd, env: { FLOW_FRAMEWORK_TOKEN: TOKEN } });
+  assert.equal(cafe.code, 0, cafe.err);
+  assert.match(cafe.out, /^The rest of agent\/AGENTS\.md is still the café's \(Bean & Leaf\): rewrite it, and the files AGENTS\.md lists, for the owner's business\.$/m);
 });
 
 const TEAM = { workspace_id: "acc_team1", workspace_name: "Team" };
