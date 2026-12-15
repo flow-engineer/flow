@@ -44,7 +44,7 @@ if (fm) {
   live.stopped.then((why) => {
     const then = why.channelCode === "plan_ended"
       ? "Then the workspace owner chooses a plan: https://flow.engineer/dashboard/plans"
-      : why.type === "authentication" ? "Then: npx @flow-engineer/flow setup" : "";
+      : why.type === "authentication" ? "Then make the Messaging key again: npx @flow-engineer/flow setup --rotate messaging" : "";
     console.error([`Flow Messaging stopped: ${why.message}`, why.hint, then].filter(Boolean).join(" "));
   });
 }

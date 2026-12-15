@@ -198,11 +198,21 @@ export function keyHelp(command: string, found: FoundKey, refusal?: { status: nu
   const kid = liveKid(found.value);
   const ungranted = found.kind === "live_key" && refusal?.status === 403;
   const grant = ungranted && !/keys grant/.test(refusal?.hint ?? "") ? ` It is not granted what this needs: ${RUN} keys show${kid ? ` ${kid}` : ""} says what it can do, and ${RUN} keys grant <name> adds it.` : "";
+  // The right kind of key that Flow no longer knows: setup keeps a key .env has, so only --rotate makes it again.
+  const rotate = rotateNext(found, refusal);
   return [
     `${command} reads with ${WANTS[found.kind]}.`,
     `It found ${found.name}=${keyLabel(found.value)} in ${found.where}.${wrongKind}${scope}${ended}${grant}`,
-    ...(ungranted ? advisoryLines() : [`Get the right one: ${found.kind === "live_key" ? GET_LIVE_KEY : GET_KEY}.`]),
+    ...(ungranted ? advisoryLines() : rotate ? [`Flow does not know it (revoked, or from another server), and setup keeps a key .env has: make it again with ${rotate}`] : [`Get the right one: ${found.kind === "live_key" ? GET_LIVE_KEY : GET_KEY}.`]),
   ].join("\n");
+}
+
+/** The command that makes the key again when Flow refuses it as unknown or revoked (401): the CI key, or a test FLOW_KEY. */
+export function rotateNext(found: FoundKey, refusal?: { status: number }): string | undefined {
+  if (refusal?.status !== 401) return undefined;
+  if (found.kind === "ci_key" && found.value.startsWith("oci_")) return `${RUN} setup --rotate cloud`;
+  if (found.kind === "flow_key" && found.value.startsWith("flow_test_")) return `${RUN} setup --rotate key`;
+  return undefined;
 }
 
 /** A live Flow key's id (its 10 characters after flow_live_), never its secret; undefined for any other key. */

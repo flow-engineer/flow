@@ -3,7 +3,7 @@
 
 import { fileURLToPath } from "node:url";
 import { terminalServer } from "../../../mcp/src/index.ts";
-import { createAgent, customUI, openAICompatible, sms, whatsapp, type Agent, type Channel, type EventSink, type HostOptions, type Model, type Tool } from "../../../src/index.ts";
+import { createAgent, customUI, openAICompatible, sms, whatsapp, type Agent, type AgentOptions, type Channel, type EventSink, type HostOptions, type Model, type Tool } from "../../../src/index.ts";
 import { tools } from "./tools.ts";
 
 export interface BuildOptions {
@@ -14,6 +14,8 @@ export interface BuildOptions {
   channels?: Channel[];
   /** What the place running it supplies (Flow's hosting: its store and Flow Messaging; Cloudflare: files and a database), passed to createAgent as it is. */
   host?: HostOptions;
+  /** A test the business starts (flow test): the run's clock and store, passed to createAgent as they are. */
+  testing?: Partial<AgentOptions>;
 }
 
 export { tools };
@@ -46,6 +48,7 @@ export function buildAgent(options: BuildOptions = {}) {
       { name: "Priya", phone: "+15555550103" },
     ],
     timeZone: "America/New_York",
+    ...options.testing,
   });
   return agent;
 }

@@ -40,7 +40,7 @@ import { fixedServer, packCli, PackError, windowsInstallCommand, type PackedCli 
 import { agentVersion } from "../../src/traces.ts";
 import { Failed, hostedOf, withReads, type HostedRead } from "./conversations.ts";
 import type { Reads } from "./flow-tools.ts";
-import { CLOUDS, cloudCall, failureDocument, keyHelp, keyRefused, KEYS_HELP, NetworkError, type FoundKey, type Waits } from "./cloud-call.ts";
+import { CLOUDS, cloudCall, failureDocument, keyHelp, keyRefused, KEYS_HELP, NetworkError, rotateNext, type FoundKey, type Waits } from "./cloud-call.ts";
 const DEFAULT_CLOUD = CLOUDS.us;
 
 export const DEPLOY_LINE = `  flow deploy [--env staging|production] [--dir <folder>] [--version <v>] [--no-secrets] [--no-cli] [--json]
@@ -472,6 +472,7 @@ export function cloudApi(cloud: string, key: FoundKey | undefined, waits?: Waits
       const keyLines = key && keyRefused(res.status, answer.error?.code) ? `\n${keyHelp(`flow ${path.startsWith("/v1/hosting/logs") ? "logs" : path.startsWith("/v1/hosting/test-runs") ? "test" : "deploy"}`, key, { status: res.status, code: answer.error?.code })}` : "";
       const refused = new Refused(`${answer.error?.hint ? `${why} (${answer.error.hint})` : why}${again}${keyLines}`, code, missing, res.status);
       refused.body = answer;
+      if (key) refused.next = rotateNext(key, { status: res.status });
       throw refused;
     }
     return answer as T;

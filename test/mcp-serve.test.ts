@@ -1,4 +1,4 @@
-// covers: testing/src/mcp-serve.ts testing/src/flow-tools.ts testing/src/cli.ts testing/src/deploy.ts testing/src/conversations.ts
+// covers: testing/src/mcp-serve.ts testing/src/flow-tools.ts testing/src/cli.ts testing/src/deploy.ts testing/src/conversations.ts testing/src/cloud-call.ts
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage } from "node:http";
@@ -176,7 +176,7 @@ test("a refused key is a tool error naming the key it read, never its value, and
     assert.equal(result.isError, true);
     const { error } = result.structuredContent as { error: { code: string; message: string } };
     assert.equal(error.code, "bad_key");
-    assert.match(error.message, /It found FLOW_KEY=flow_test_…alue in .*\.env\..*\nGet the right one: npx @flow-engineer\/flow setup/s);
+    assert.match(error.message, /It found FLOW_KEY=flow_test_…alue in .*\.env\..*\nFlow does not know it \(revoked, or from another server\)[^\n]*npx @flow-engineer\/flow setup --rotate key/s);
     assert.doesNotMatch(JSON.stringify(result), /secretvalue/);
   } finally {
     await client.close();

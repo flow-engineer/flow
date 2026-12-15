@@ -118,7 +118,21 @@ expect:
   out, it is the real time. Placeholders are filled from it, and the simulated tools and the judge
   are told it; outside a business run (below) your agent's clock is not changed: the agent still reads the real time. So set `now` only when the agent takes
   its dates from its tools or its context; otherwise leave it out and placeholders follow the real
-  date.
+  date. To test what the agent does at a time of day or week (opening hours, closed on Mondays), make
+  it a business run: start the opening with `- wait: 1m`, then the person's `- say:`. The agent (and
+  tools in `tools.real`) then runs on the test's clock from `now`, as long as `buildAgent` passes
+  `options.testing` on to `createAgent` (the starter does).
+
+```yaml
+timezone: America/New_York
+now: 2026-10-19T10:00            # a Monday
+opening:
+  - wait: 1m
+  - say: "are you open now?"
+expect:
+  outcome:
+    - Says it is closed today and when it opens next.
+```
 
 ```yaml
 timezone: America/New_York
@@ -414,6 +428,10 @@ loop on your own machine, plain `flow test --quick` is faster. It does not work 
    `.flow/last-session.json`, so `--failed`, `--changed` and `flow show` work as after a local run.
 3. A run goes on without you: Ctrl-C stops following only (exit 130). `flow test attach [<run-id>]` prints what
    it printed so far and follows it (no id: the last run); `flow test stop [<run-id>]` ends it.
+
+A plain `flow test` (no `--run-in-cloud`) plays its session (`tse_...`) from this machine, so nothing is left
+to stop: end the command (Ctrl-C) and the cloud stops the session within 2 minutes, keeping the runs that
+finished. `flow test stop` is for cloud runs.
 
 If your command runner kills commands after a few minutes, start with `--no-follow` (it returns once the run has
 started), then call `flow test attach` again until it ends; each call exits with the run's status when the run is

@@ -176,28 +176,28 @@
   },
   "refused: issues --json": {
     "code": 1,
-    "stdout": "{\"ok\":false,\"error\":{\"code\":\"bad_key\",\"message\":\"flow issues: This key is not valid. (bad_key, 401)\\nflow issues reads with the agent's Flow key, FLOW_KEY (flow_test_... reads staging; flow_live_... reads staging and production).\\nIt found FLOW_KEY=flow_test_…alue in .env in this folder.\\nGet the right one: npx @flow-engineer/flow setup writes both into .env (FLOW_KEY as a flow_test_ key), or copy them from your agent's Developers page on the dashboard (https://flow.engineer/dashboard).\"},\"next\":null}\n",
-    "stderr": "flow issues: This key is not valid. (bad_key, 401)\nflow issues reads with the agent's Flow key, FLOW_KEY (flow_test_... reads staging; flow_live_... reads staging and production).\nIt found FLOW_KEY=flow_test_…alue in .env in this folder.\nGet the right one: npx @flow-engineer/flow setup writes both into .env (FLOW_KEY as a flow_test_ key), or copy them from your agent's Developers page on the dashboard (https://flow.engineer/dashboard).\n"
+    "stdout": "{\"ok\":false,\"error\":{\"code\":\"bad_key\",\"message\":\"flow issues: This key is not valid. (bad_key, 401)\\nflow issues reads with the agent's Flow key, FLOW_KEY (flow_test_... reads staging; flow_live_... reads staging and production).\\nIt found FLOW_KEY=flow_test_…alue in .env in this folder.\\nFlow does not know it (revoked, or from another server), and setup keeps a key .env has: make it again with npx @flow-engineer/flow setup --rotate key\"},\"next\":null}\n",
+    "stderr": "flow issues: This key is not valid. (bad_key, 401)\nflow issues reads with the agent's Flow key, FLOW_KEY (flow_test_... reads staging; flow_live_... reads staging and production).\nIt found FLOW_KEY=flow_test_…alue in .env in this folder.\nFlow does not know it (revoked, or from another server), and setup keeps a key .env has: make it again with npx @flow-engineer/flow setup --rotate key\n"
   },
   "refused: templates": {
     "code": 1,
     "stdout": "",
-    "stderr": "flow templates: This key is not valid. (bad_key, 401)\nflow templates reads with the agent's Flow key, FLOW_KEY (flow_test_... reads staging; flow_live_... reads staging and production).\nIt found FLOW_KEY=flow_test_…alue in .env in this folder.\nGet the right one: npx @flow-engineer/flow setup writes both into .env (FLOW_KEY as a flow_test_ key), or copy them from your agent's Developers page on the dashboard (https://flow.engineer/dashboard).\n"
+    "stderr": "flow templates: This key is not valid. (bad_key, 401)\nflow templates reads with the agent's Flow key, FLOW_KEY (flow_test_... reads staging; flow_live_... reads staging and production).\nIt found FLOW_KEY=flow_test_…alue in .env in this folder.\nFlow does not know it (revoked, or from another server), and setup keeps a key .env has: make it again with npx @flow-engineer/flow setup --rotate key\n"
   },
   "refused: conversations show": {
     "code": 1,
     "stdout": "",
-    "stderr": "flow conversations: This key is not valid. (bad_key, 401)\nflow conversations reads with the agent's Flow key, FLOW_KEY (flow_test_... reads staging; flow_live_... reads staging and production).\nIt found FLOW_KEY=flow_test_…alue in .env in this folder.\nGet the right one: npx @flow-engineer/flow setup writes both into .env (FLOW_KEY as a flow_test_ key), or copy them from your agent's Developers page on the dashboard (https://flow.engineer/dashboard).\n"
+    "stderr": "flow conversations: This key is not valid. (bad_key, 401)\nflow conversations reads with the agent's Flow key, FLOW_KEY (flow_test_... reads staging; flow_live_... reads staging and production).\nIt found FLOW_KEY=flow_test_…alue in .env in this folder.\nFlow does not know it (revoked, or from another server), and setup keeps a key .env has: make it again with npx @flow-engineer/flow setup --rotate key\n"
   },
   "refused: deploy status --json": {
     "code": 1,
-    "stdout": "{\"ok\":false,\"error\":{\"code\":\"bad_key\",\"message\":\"Refused: This key is not valid.\\nflow deploy reads with the agent's CI key, FLOW_FRAMEWORK_CLOUD_KEY (oci_..., staging and production for deploys, staging for tests).\\nIt found FLOW_FRAMEWORK_CLOUD_KEY=oci_…alue in <dir>/.env.\\nGet the right one: npx @flow-engineer/flow setup writes both into .env (FLOW_KEY as a flow_test_ key), or copy them from your agent's Developers page on the dashboard (https://flow.engineer/dashboard).\"},\"next\":null}\n",
-    "stderr": "Refused: This key is not valid.\nflow deploy reads with the agent's CI key, FLOW_FRAMEWORK_CLOUD_KEY (oci_..., staging and production for deploys, staging for tests).\nIt found FLOW_FRAMEWORK_CLOUD_KEY=oci_…alue in <dir>/.env.\nGet the right one: npx @flow-engineer/flow setup writes both into .env (FLOW_KEY as a flow_test_ key), or copy them from your agent's Developers page on the dashboard (https://flow.engineer/dashboard).\n"
+    "stdout": "{\"ok\":false,\"error\":{\"code\":\"bad_key\",\"message\":\"Refused: This key is not valid.\\nflow deploy reads with the agent's CI key, FLOW_FRAMEWORK_CLOUD_KEY (oci_..., staging and production for deploys, staging for tests).\\nIt found FLOW_FRAMEWORK_CLOUD_KEY=oci_…alue in <dir>/.env.\\nFlow does not know it (revoked, or from another server), and setup keeps a key .env has: make it again with npx @flow-engineer/flow setup --rotate cloud\"},\"next\":\"npx @flow-engineer/flow setup --rotate cloud\"}\n",
+    "stderr": "Refused: This key is not valid.\nflow deploy reads with the agent's CI key, FLOW_FRAMEWORK_CLOUD_KEY (oci_..., staging and production for deploys, staging for tests).\nIt found FLOW_FRAMEWORK_CLOUD_KEY=oci_…alue in <dir>/.env.\nFlow does not know it (revoked, or from another server), and setup keeps a key .env has: make it again with npx @flow-engineer/flow setup --rotate cloud\nNext: npx @flow-engineer/flow setup --rotate cloud\n"
   },
   "refused: logs": {
     "code": 1,
     "stdout": "",
-    "stderr": "Refused: This key is not valid.\nflow logs reads with the agent's CI key, FLOW_FRAMEWORK_CLOUD_KEY (oci_..., staging and production for deploys, staging for tests).\nIt found FLOW_FRAMEWORK_CLOUD_KEY=oci_…alue in <dir>/.env.\nGet the right one: npx @flow-engineer/flow setup writes both into .env (FLOW_KEY as a flow_test_ key), or copy them from your agent's Developers page on the dashboard (https://flow.engineer/dashboard).\n"
+    "stderr": "Refused: This key is not valid.\nflow logs reads with the agent's CI key, FLOW_FRAMEWORK_CLOUD_KEY (oci_..., staging and production for deploys, staging for tests).\nIt found FLOW_FRAMEWORK_CLOUD_KEY=oci_…alue in <dir>/.env.\nFlow does not know it (revoked, or from another server), and setup keeps a key .env has: make it again with npx @flow-engineer/flow setup --rotate cloud\nNext: npx @flow-engineer/flow setup --rotate cloud\n"
   },
   "older flow: templates": {
     "code": 1,

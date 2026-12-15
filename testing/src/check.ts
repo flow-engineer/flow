@@ -150,6 +150,8 @@ export async function checkCli(argv: string[], dir = process.cwd()): Promise<num
   if (json) console.log(JSON.stringify({ ok: errors.length === 0, errors, warnings }));
   else {
     for (const e of errors) console.log(`error  ${e}`);
+    // The starter's CLI file names the café's tools: once the tools change, its commands must follow.
+    if (errors.some((e) => e.startsWith("src/cli.ts: "))) console.log("src/cli.ts holds the CLI's commands for the tools (from flow new, the café's): change them to match the tools in src/tools.ts.");
     for (const w of warnings) console.log(`warn   ${w}`);
     console.log(errors.length ? `${errors.length} error${errors.length === 1 ? "" : "s"}.` : `No errors in ${tools.length} tool${tools.length === 1 ? "" : "s"}.`);
   }

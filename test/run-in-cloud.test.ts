@@ -324,6 +324,16 @@ test("stop ends the run and says so in one line", async () => {
   assert.equal(c.state.status, "stopped");
 });
 
+test("stop and attach given a session flow test plays from this machine (tse_) say it is not a cloud run and how it ends, asking the cloud nothing", async () => {
+  const dir = agentFolder();
+  const env = { FLOW_FRAMEWORK_CLOUD: "http://127.0.0.1:9", FLOW_FRAMEWORK_CLOUD_KEY: KEY.value };
+  const h = harness();
+  assert.equal(await runCli("stop", ["tse_01LOCAL", "--json"], env, h.hooks, dir), 1);
+  const said = JSON.parse(h.streams.out);
+  assert.equal(said.error.code, "local_session");
+  assert.match(said.error.message, /tse_01LOCAL is a test session that flow test plays from this machine[^]*the cloud stops the session by itself within 2 minutes/);
+});
+
 test("a lost connection while following is retried with a backoff, and the output carries on", async () => {
   const c = await cloud();
   const dir = agentFolder();

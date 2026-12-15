@@ -80,6 +80,34 @@ export function buildAgent({ events = [] } = {}) {
   assert.deepEqual(JSON.parse(json.out), { channel: "web", type: "message", text: "Top bid ₹47,133", id: "a1" });
 });
 
+test("flow chat --channel telegram chats as on Flow Messaging's Telegram: buildAgent gets that channel, and nothing goes to Flow", async () => {
+  const dir = agentFolder(`[{ name: "Maria", phone: "+15555550101" }]`);
+  // The echo agent, sending with whichever send tool the channel gives, and taking the channels it is given as npm start does.
+  writeFileSync(join(dir, "src", "agent.ts"), `
+import { createAgent, customUI } from ${JSON.stringify(framework)};
+const echo = {
+  async complete(request) {
+    const last = request.messages.at(-1);
+    if (last?.role !== "user") return { text: null, toolCalls: [] };
+    const send = request.tools.find((t) => t.name.startsWith("send_")).name;
+    return { text: null, toolCalls: [{ id: "c" + request.messages.length, name: send, arguments: JSON.stringify({ text: "You said it on " + send.slice(5) }) }] };
+  },
+};
+const provider = { sendMessage: async () => { throw new Error("not connected"); } };
+export function buildAgent({ events = [], channels = [] } = {}) {
+  return createAgent({ dir: new URL("../agent", import.meta.url).pathname, model: echo, events, debounceMs: 0, channels: [customUI("web", provider), ...channels], testPeople: [{ name: "Maria", phone: "+15555550101" }] });
+}
+`);
+  const result = await chat(dir, "hello\n", ["--channel", "telegram"]);
+  assert.equal(result.code, 0, result.err);
+  assert.equal(result.out, "agent: You said it on telegram\n");
+  assert.match(result.err, /on telegram as Maria/);
+  // An agent whose buildAgent leaves its channels out says how to take them.
+  const ignores = await chat(agentFolder(`[{ name: "Maria", phone: "+15555550101" }]`), "hello\n", ["--channel", "imessage"]);
+  assert.equal(ignores.code, 1);
+  assert.match(ignores.err, /no channel named imessage; it has web \(src\/agent\.ts's buildAgent leaves out the channels it is given/);
+});
+
 test("flow chat with no test people, or outside an agent's folder, says what is missing and exits 1", async () => {
   const none = await chat(agentFolder("[]"), "hello\n");
   assert.equal(none.code, 1);

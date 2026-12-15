@@ -304,7 +304,7 @@ test("a refusal prints the server's message, Retry-After and hint and exits 1; n
       "Run flow setup --rotate key.",
       "flow issues reads with the agent's Flow key, FLOW_KEY (flow_test_... reads staging; flow_live_... reads staging and production).",
       "It found FLOW_KEY=flow_test_…key1 in .env in this folder.",
-      "Get the right one: npx @flow-engineer/flow setup writes both into .env (FLOW_KEY as a flow_test_ key), or copy them from your agent's Developers page on the dashboard (https://flow.engineer/dashboard).",
+      "Flow does not know it (revoked, or from another server), and setup keeps a key .env has: make it again with npx @flow-engineer/flow setup --rotate key",
       "",
     ].join("\n"));
     const noKey = await flow(["conversations", "--cloud", fake.url], mkdtempSync(join(tmpdir(), "flow-conversations-")));

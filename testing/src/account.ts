@@ -14,7 +14,8 @@
 // stderr one per line, and into the JSON as `warnings`.
 
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, readFileSync, realpathSync, writeFileSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
@@ -30,6 +31,7 @@ import { deployedFrom } from "./deploy.ts";
 import { flowModelURL, hasModelKey, MODEL_KEY_NAMES, NO_MODEL_KEY } from "../../src/model.ts";
 import { RUN } from "../../src/names.ts";
 import { runningAgent } from "../../src/local.ts";
+import { API_VERSION as MESSAGING_API_VERSION } from "../../flow-messaging/src/client.ts";
 
 export const ACCOUNT_COMMANDS = new Set(["login", "logout", "whoami", "setup", "link", "status"]);
 
@@ -229,6 +231,8 @@ export async function accountCli(command: string, args: string[]): Promise<numbe
       renamed = named.displayName !== before || named.prompt;
       if (json) out({ display_name: named.displayName, prompt_renamed: named.prompt });
       say(`People call it "${named.displayName}" now (package.json displayName${named.prompt ? " and agent/AGENTS.md" : "; agent/AGENTS.md named neither the old name nor Pip, so it is as it was"}).`);
+      // Only the name changed: a prompt still the café's says so, since the agent would take café orders.
+      if (stillCafe(process.cwd())) say("The rest of agent/AGENTS.md is still the café's (Bean & Leaf): rewrite it, and the files AGENTS.md lists, for the owner's business.");
     }
     if (command === "login") {
       await login({ noBrowser: values["no-browser"] === true, wait: values.wait === true, noWait: values["no-wait"] === true, force: values.force === true, timeoutSeconds }, json, out, say);
@@ -519,11 +523,34 @@ const REPLY_ONLY: Record<string, string> = {
   imessage: "The agent can reply after you write to it first, any time later; it cannot message you first.",
 };
 
+/** Whether the agent's prompt is still the starter café's. */
+function stillCafe(dir: string): boolean {
+  try {
+    return readFileSync(join(dir, "agent", "AGENTS.md"), "utf8").includes("Bean & Leaf");
+  } catch {
+    return false;
+  }
+}
+
 /** Refuses a folder that is not an agent's (no package.json), before anything signs in or is minted. */
 export function agentFolder(dir: string): void {
   if (existsSync(join(dir, "package.json"))) return;
-  throw new Stop("not_an_agent_folder", `${dir} has no package.json, so it is not an agent's folder; its keys would land in the wrong .env.`,
-    `cd into your agent's folder, or make an agent here first: ${RUN} init`, EXIT.usage);
+  throw new Stop("not_an_agent_folder", `${dir} has no package.json, so it is not an agent's folder yet (its keys would land in the wrong .env). Make the agent here first (it starts from the café example), or cd into your agent's folder.`,
+    `${RUN} init`, EXIT.usage);
+}
+
+/**
+ * The name this folder's keys go by on Flow (`hostname` in POST /cli/setup, which names them
+ * cli:<it>): the machine's name and 8 hex characters of the folder's full path, so each folder of a
+ * project has keys of its own and setting up (or --rotate) in one never replaces another's. At most
+ * `max` characters: the machine's name is cut, never the folder's part.
+ */
+export function folderHost(dir = process.cwd(), max = 64): string {
+  let path = dir;
+  try { path = realpathSync(dir); } catch { /* a folder that is gone: its path as given */ }
+  const tag = createHash("sha256").update(path).digest("hex").slice(0, 8);
+  const host = hostname().replace(/[^A-Za-z0-9._-]/g, "-").slice(0, Math.max(1, max - tag.length - 1)).replace(/^[-.]+|[-.]+$/g, "") || "cli";
+  return `${host}-${tag}`;
 }
 
 /** The agent's one Flow key; for the model it is last in the model keys' order, so a provider key the owner sets wins. */
@@ -736,7 +763,7 @@ async function setupLiveKey(options: { content: boolean; rotate: boolean; worksp
   try {
     answer = await setupLive(url, token, {
       live: true, content: options.content, name: agentName(dir), ...(workspace ? { workspace } : {}), ...(project ? { project } : {}), rotate: options.rotate ? ["flow_live_key"] : false,
-      hostname: hostname(), channels: [], have: [...Object.values(SETUP_ENV), ...MODEL_KEY_NAMES],
+      hostname: folderHost(), channels: [], have: [...Object.values(SETUP_ENV), ...MODEL_KEY_NAMES],
     });
   } catch (error) {
     if (error instanceof LoginRefused && project && (error.code === "project_not_found" || error.code === "not_a_member")) throw projectRefused(error, project, options.project !== undefined);
@@ -1080,7 +1107,7 @@ async function setupEnv(options: SetupOptions, json: boolean, out: Out, say: Say
     // Every channel: each comes back with its shared sender only while it is open.
     // ambiguous "refuse": a name two projects share is said with both, never guessed (an older server ignores it).
     answer = await setup(url, token, {
-      name, hostname: hostname(), channels: [...CHANNELS], have, ...(before.get(SETUP_ENV.traces_url) && !switching ? { traces_url: before.get(SETUP_ENV.traces_url)! } : {}),
+      name, hostname: folderHost(), channels: [...CHANNELS], have, ...(before.get(SETUP_ENV.traces_url) && !switching ? { traces_url: before.get(SETUP_ENV.traces_url)! } : {}),
       ...(workspace !== undefined ? { workspace } : {}), ...(rotate ? { rotate } : {}), ...(rotateNow ? { rotate_now: true as const } : {}), ...(project ? { project } : {}), ambiguous: "refuse",
     });
   } catch (error) {
@@ -1351,7 +1378,7 @@ function addedToRunning(had: (name: string) => string | undefined, now: (name: s
  */
 async function status(json: boolean, out: Out, say: Say): Promise<void> {
   const value = dotenvValue();
-  const model = await flowModelStatus(value);
+  const [model, messagingTaken] = await Promise.all([flowModelStatus(value), messagingKeyTaken(value)]);
   const joinCode = value(SETUP_ENV.join_code) ?? null;
   let account: Account | null = null;
   let server: SetupAnswer | null = null;
@@ -1365,7 +1392,7 @@ async function status(json: boolean, out: Out, say: Say): Promise<void> {
         const have = [...Object.values(SETUP_ENV).filter((n) => n !== SETUP_ENV.try_url), ...MODEL_KEY_NAMES];
         const workspace = value(WORKSPACE_ENV);
         const project = value(PROJECT_ENV);
-        server = await setup(url, current.token, { name, hostname: hostname(), channels: [...CHANNELS], have, ...(workspace ? { workspace } : {}), ...(project ? { project } : {}) });
+        server = await setup(url, current.token, { name, hostname: folderHost(), channels: [...CHANNELS], have, ...(workspace ? { workspace } : {}), ...(project ? { project } : {}) });
       }
     } catch {
       // Signed out on the server, or not reachable: status says what it can from here.
@@ -1385,8 +1412,10 @@ async function status(json: boolean, out: Out, say: Say): Promise<void> {
   // The playground (npm start) before the phone, as setup's next. Once this folder has deployed, the
   // hosted agent answers the phone, so status points at it instead of npm start and deploy.
   const deployed = deployedFrom(process.cwd());
+  // Keys Flow refused, made again in one setup: FLOW_KEY's (the model) and the Messaging key (npm start's 4401).
+  const rotate = [...(model.next === ROTATE_KEY ? ["key"] : []), ...(messagingTaken === false ? ["messaging"] : [])];
   const next = [
-    ...(model.next ? [model.next] : []),
+    ...(rotate.length ? [`${RUN} setup --rotate ${rotate.join(",")}`] : model.next ? [model.next] : []),
     ...(model.report.set && !model.next && !deployed.length ? ["npm start"] : []),
     ...(!joinCode || !value(SETUP_ENV.messaging_key) ? [NEXT.link] : CHANNELS.filter((c) => channels[c]!.open && !channels[c]!.sender).map((c) => `${NEXT.link} --channel ${c}`)),
   ];
@@ -1397,9 +1426,10 @@ async function status(json: boolean, out: Out, say: Say): Promise<void> {
   const named = projectOf(fields);
   const project = projectId ? { id: projectId, name: named?.id === projectId ? named.name ?? null : null, workspace: named?.id === projectId ? named.workspace ?? null : null } : null;
   const environments = envLines(process.cwd());
-  if (json) out({ model_key: model.report, flow_key: { set: Boolean(value(FLOW_KEY)) }, workspace, signed_in: account ? { email: account.email, account: account.account } : false, join_code: joinCode, messaging_key: Boolean(value(SETUP_ENV.messaging_key)), channels, deployed, next, plans: plans ?? null, project, environments });
+  if (json) out({ model_key: model.report, flow_key: { set: Boolean(value(FLOW_KEY)) }, workspace, signed_in: account ? { email: account.email, account: account.account } : false, join_code: joinCode, messaging_key: Boolean(value(SETUP_ENV.messaging_key)), messaging_key_taken: messagingTaken, channels, deployed, next, plans: plans ?? null, project, environments });
   if (model.report.env && model.report.env !== FLOW_KEY) say(value(FLOW_KEY) ? `${FLOW_KEY} is set.` : `${FLOW_KEY}: not set yet (${RUN} setup writes it).`);
   say(model.line);
+  if (messagingTaken === false) say(`${SETUP_ENV.messaging_key} is not a key Flow Messaging knows (revoked, or from another server): npm start cannot reach Telegram, WhatsApp or iMessage with it.`);
   say(project ? `Project: ${projectLine({ id: project.id, name: project.name ?? "", workspace: project.workspace ?? { id: "", name: "" } })}` : `Project: none in .env yet (${RUN} setup or ${RUN} projects use <id> writes ${PROJECT_ENV})`);
   say(`Workspace: ${workspace}`);
   say(account ? `Signed in as ${account.email}.` : current ? "Not signed in here (or flow.engineer could not be reached)." : "Not signed in.");
@@ -1446,6 +1476,8 @@ function envLineText(e: EnvName, l: EnvLines): string {
   return `${head}${senders.length ? senders.join(", ") : "no sender"}, ${key}`;
 }
 
+const ROTATE_KEY = `${RUN} setup --rotate key`;
+
 /**
  * status's model line. Flow's key the active one: its credit from GET /credit. A key Flow does not
  * know says so with the step that makes a new one; Flow not reachable leaves the credit unknown.
@@ -1461,13 +1493,32 @@ async function flowModelStatus(value: (name: string) => string | undefined): Pro
       const message = error.status === 401
         ? `${FLOW_KEY} is not a key Flow knows (revoked, or from another server).`
         : `${FLOW_KEY} may not call Flow's models (its scopes lack model).`;
-      return { report: { ...local.report, message }, line: message, next: `${RUN} setup --rotate key` };
+      return { report: { ...local.report, message }, line: message, next: ROTATE_KEY };
     }
     if (error instanceof LoginRefused && error.status === 402) {
       const message = error.code === "trial_credit_used" ? USED_UP : NO_CREDIT;
       return { report: { ...local.report, flow_credit: error.code === "trial_credit_used" ? { left_usd: 0 } : null, message }, line: message, next: OWN_KEY };
     }
     return { ...local, line: `${local.line} (credit left unknown: Flow could not be reached)` };
+  }
+}
+
+/** Flow Messaging's API, as the agent's flowMessaging() finds it (FLOW_MESSAGING_BASE_URL, else Flow's). */
+const messagingBase = (value: (name: string) => string | undefined) => (value("FLOW_MESSAGING_BASE_URL") || value("FLOW_MESSAGING_API_URL") || "https://api.flow.engineer").replace(/\/+$/, "");
+
+/**
+ * Whether Flow Messaging takes FLOW_MESSAGING_KEY (GET /v0/app): true, false (401: unknown or revoked,
+ * as npm start's stream then stops with 4401), or null (no key, or Messaging not reachable or other).
+ */
+async function messagingKeyTaken(value: (name: string) => string | undefined): Promise<boolean | null> {
+  const key = value(SETUP_ENV.messaging_key);
+  if (!key) return null;
+  try {
+    const response = await fetch(`${messagingBase(value)}/v0/app`, { headers: { authorization: `Bearer ${key}`, "flow-version": MESSAGING_API_VERSION }, signal: AbortSignal.timeout(10_000) });
+    await response.body?.cancel();
+    return response.ok ? true : response.status === 401 ? false : null;
+  } catch {
+    return null;
   }
 }
 

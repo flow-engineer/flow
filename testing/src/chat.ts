@@ -17,6 +17,7 @@ import { parseArgs } from "node:util";
 import type { Agent, FlowEvent, Outbound, Photo } from "../../src/index.ts";
 import { replyButton } from "../../src/channels.ts";
 import { NO_MODEL_KEY } from "../../src/model.ts";
+import { flowMessaging } from "../../flow-messaging/src/index.ts";
 import { failureDocument } from "./cloud-call.ts";
 import { loadEnv } from "./report.ts";
 
@@ -27,7 +28,8 @@ export const CHAT_LINE = `  flow chat [--channel <name>] [--person <phone>] [--j
 const USAGE = `Usage:\n${CHAT_LINE}
 
 Writes as the agent's first test person (createAgent({ testPeople })) on its first channel, unless
---person or --channel says otherwise. Exit status: 0 done, 1 usage or the agent could not be built.`;
+--person or --channel says otherwise. --channel telegram or imessage chats as on Flow Messaging's
+Telegram or iMessage (buildAgent({ channels }) gets that channel; nothing is sent to Flow). Exit status: 0 done, 1 usage or the agent could not be built.`;
 
 /** Runs `flow chat`; resolves to the exit status. */
 export async function chatCli(args: string[], input: NodeJS.ReadableStream = process.stdin): Promise<number> {
@@ -59,7 +61,10 @@ export async function chatCli(args: string[], input: NodeJS.ReadableStream = pro
   try {
     const module = await import(pathToFileURL(file).href);
     if (typeof module.buildAgent !== "function") throw new Error("src/agent.ts must export buildAgent({ events }).");
-    agent = module.buildAgent({ events: [(event: FlowEvent) => turns.forEach((listener) => listener(event))] });
+    // Telegram and iMessage come only through Flow Messaging (npm start connects them): passed in as npm start
+    // passes them, so the agent writes as it would there. Its replies reach the terminal, never Flow (the playground's sink).
+    const flowOnly = values.channel === "telegram" || values.channel === "imessage" ? [flowMessaging({ apiKey: "flow-chat-sends-nothing" })[values.channel]()] : undefined;
+    agent = module.buildAgent({ events: [(event: FlowEvent) => turns.forEach((listener) => listener(event))], ...(flowOnly ? { channels: flowOnly } : {}) });
     if (!agent || typeof agent.testPeople !== "function") throw new Error("src/agent.ts's buildAgent must return the agent createAgent makes.");
   } catch (error) {
     if ((error as { code?: unknown }).code === NO_MODEL_KEY.code) return fail(NO_MODEL_KEY.code, NO_MODEL_KEY.message, NO_MODEL_KEY.next, NO_MODEL_KEY.nextLine);
@@ -68,7 +73,8 @@ export async function chatCli(args: string[], input: NodeJS.ReadableStream = pro
   const person = values.person ? agent.testPeople().find((p) => p.phone.replace(/\D/g, "") === values.person!.replace(/\D/g, "")) : agent.testPeople()[0];
   const channel = values.channel ? agent.channels().find((c) => c.name === values.channel) : agent.channels()[0];
   if (!person) return fail("no_test_people", `${values.person ? `${values.person} is not one of the agent's testPeople` : "the agent has no testPeople"}; declare them in createAgent({ testPeople: [{ name, phone }] }).`);
-  if (!channel) return fail("no_channel", `${values.channel ? `no channel named ${values.channel}` : "the agent has no channels"}; it has ${agent.channels().map((c) => c.name).join(", ") || "none"}.`);
+  const flowNamed = values.channel === "telegram" || values.channel === "imessage";
+  if (!channel) return fail("no_channel", `${values.channel ? `no channel named ${values.channel}` : "the agent has no channels"}; it has ${agent.channels().map((c) => c.name).join(", ") || "none"}${flowNamed ? ` (src/agent.ts's buildAgent leaves out the channels it is given: pass options.channels on to createAgent, as npm start's Flow Messaging channels need too)` : ""}.`);
 
   // On a channel with edits or unsends the agent's messages get ids (a1, a2, ...), so it can name one to change.
   const ids = channel.info.edits || channel.info.unsends;

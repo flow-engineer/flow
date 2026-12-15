@@ -77,7 +77,16 @@ FLOW_FRAMEWORK_TRACES_KEY=
 const agentsMd = (name: string) => `# ${name}
 
 An agent on Flow Framework (https://github.com/flow-engineer/flow): a chat agent, and the same tools as an
-MCP server and a CLI. It starts as the café example; replace the café with the owner's product.
+MCP server and a CLI. It starts as the café example (Bean & Leaf), and only its name is the owner's
+(\`--display-name\`). Until a coding agent replaces the café with the owner's product, it takes café orders.
+Rewrite each of these, then run \`npx @flow-engineer/flow check\`, \`npm run typecheck\` and
+\`npx @flow-engineer/flow chat\`:
+- \`agent/AGENTS.md\`: the agent's prompt (the café's menu rules and voice).
+- \`agent/skills/\`: the café's allergens skill; delete or replace it.
+- \`src/tools.ts\`: the café's menu and orders.
+- \`src/cli.ts\`: the CLI's commands name the café's tools and fields; \`flow check\` fails until they match the new tools.
+- \`tests/\`: the café's scenarios and tool files.
+- \`src/agent.ts\`: the café's comments, test people and \`timeZone\`.
 
 - The skills are plain Markdown files, \`.claude/skills/<skill>/SKILL.md\`. A coding agent that does not
   load them by name (or started before this folder existed) reads them as files.

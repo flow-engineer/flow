@@ -17,7 +17,7 @@ import { terminalServer } from "../mcp/src/terminal.ts";
 import { agentVersion, traces, tracesFromEnv } from "../src/traces.ts";
 import { SMS, call, gate, respond, scriptedModel } from "./helpers.ts";
 
-const KEY = "trace_key_do-not-log-me";
+const KEY = "otk_test_do-not-log-me";
 
 /** A traces endpoint, played: each request is kept, and `next(n)` waits for the n-th. */
 async function fakeEndpoint(status = 200) {
@@ -471,6 +471,7 @@ test("a refused traces request says why in the endpoint's own words, once, and n
   } finally { server.close(); }
   assert.equal(warnings.length, 1, warnings.join("\n"));
   assert.match(warnings[0], /refused traces \(HTTP 401: the key is unknown or revoked\. A key is known only to the dashboard that made it\)/);
+  assert.match(warnings[0], /; to make this folder's key again: npx @flow-engineer\/flow setup --rotate traces/);
   assert.doesNotMatch(warnings[0], new RegExp(KEY));
 });
 

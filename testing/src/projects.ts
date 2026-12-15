@@ -11,13 +11,12 @@
 // 2 network, or flow.engineer could not reach its projects, 3 the server refused (owner only, signed out).
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { RUN } from "../../src/names.ts";
 import {
-  accountCli, agentFolder, asStop, dotenvFile, ENV_FILES, ENV_LINE, envLines, errorReport, EXIT, masked, PROJECT_ENV, PROJECT_ID, SENDER_NAME, signedIn, Stop,
+  accountCli, agentFolder, asStop, dotenvFile, ENV_FILES, folderHost, ENV_LINE, envLines, errorReport, EXIT, masked, PROJECT_ENV, PROJECT_ID, SENDER_NAME, signedIn, Stop,
   usageExit, writeAll, writeEnv, type EnvName, type Written,
 } from "./account.ts";
 import { createProject, deleteProject, lineKey, lineMode, listLines, listProjects, LoginRefused, SETUP_ENV, type Line, type Project } from "./flow-login.ts";
@@ -381,7 +380,7 @@ function sharedAppWarning(dir: string, env: EnvName): string | undefined {
 }
 
 /** A label POST /cli/lines/key takes (1 to 64 letters, digits, spaces, ., _, : or -). */
-const keyLabel = (env: EnvName) => `cli:lines-${env}-${hostname().replace(/[^A-Za-z0-9._-]/g, "-")}`.slice(0, 64);
+const keyLabel = (env: EnvName) => `cli:lines-${env}-${folderHost(process.cwd(), 64 - `cli:lines-${env}-`.length)}`;
 
 /**
  * `flow lines use <line> [--env]`: the line's sender and the Messaging key it needs in the

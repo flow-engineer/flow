@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { createAgent, openAICompatible, whatsapp, type Agent, type Channel, type EventSink, type HostOptions, type Model, type Tool } from "../../../src/index.ts";
+import { createAgent, openAICompatible, type AgentOptions, whatsapp, type Agent, type Channel, type EventSink, type HostOptions, type Model, type Tool } from "../../../src/index.ts";
 import { ZONE } from "./draft.ts";
 import { tools } from "./tools.ts";
 
@@ -9,6 +9,8 @@ export interface BuildOptions {
   tools?: Tool[];
   channels?: Channel[];
   host?: HostOptions;
+  /** A test the business starts (flow test): the run's clock and store, passed to createAgent as they are. */
+  testing?: Partial<AgentOptions>;
 }
 
 export { tools };
@@ -32,6 +34,7 @@ export function buildAgent(options: BuildOptions = {}) {
     records: { drafts: { people: ["person"] }, listings: { people: ["person"] } },
     testPeople: [{ name: "Sam", phone: "+15555550102" }, { name: "Priya", phone: "+15555550103" }],
     timeZone: ZONE,
+    ...options.testing,
   });
   return agent;
 }

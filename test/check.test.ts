@@ -75,6 +75,13 @@ test("the CLI file is checked against the tools, and a tool it does not name is 
     `src/cli.ts: command "order" ("order"): it is also the group of "order view"; a word is a command or a group, not both`,
   ]);
 
+  // Said to a person too: the CLI file's commands are the starter's until they are changed to the tools.
+  const lines: string[] = [];
+  const log = console.log;
+  console.log = (line: string) => void lines.push(line);
+  try { await checkCli([], agentFolder(`${listOrders}, ${getOrder}`, cli)); } finally { console.log = log; }
+  assert.ok(lines.includes("src/cli.ts holds the CLI's commands for the tools (from flow new, the café's): change them to match the tools in src/tools.ts."), lines.join("\n"));
+
   const clean = await check(agentFolder(`${listOrders}, ${getOrder}`, `{ name: "acme", commands: { "order list": { tool: "list_orders", columns: ["order_id", "total"] } } }`, "Always confirm with send_sms first."));
   assert.equal(clean.code, 0);
   assert.deepEqual(clean.warnings, [
