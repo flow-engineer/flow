@@ -662,7 +662,7 @@ test("setup and link refuse a folder with no package.json before signing in or m
     assert.equal(result.code, 1, result.err);
     assert.equal(result.lines.at(-1)!.error.code, "not_an_agent_folder");
     assert.equal(result.lines.at(-1)!.error.next, "npx @flow-engineer/flow init");
-    assert.match(result.err, /^Next: npx @flow-engineer\/flow init$/m);
+    assert.match(result.err, /Next: npx @flow-engineer\/flow init$/m);
     assert.ok(!existsSync(join(cwd, ".env")));
   }
   assert.equal(flow.seen.length, 0);

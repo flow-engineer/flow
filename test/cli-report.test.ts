@@ -304,7 +304,7 @@ test("an open refused for a CI key the cloud does not know names the key and the
     server.listen(0, "127.0.0.1", () => done({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => { server.closeAllConnections(); server.close(); } }));
   });
   try {
-    const refused = await cliStreams(["test", "--cloud", local.url, "--json"], agentDir(), { FLOW_FRAMEWORK_CLOUD_KEY: "oci_revokedcikeyvalue7Qw2" });
+    const refused = await cliStreams(["test", "--cloud", local.url, "--json", "--no-customer-data"], agentDir(), { FLOW_FRAMEWORK_CLOUD_KEY: "oci_revokedcikeyvalue7Qw2" });
     assert.equal(refused.code, 3, refused.out);
     assert.match(refused.stderr, /flow test reads with the agent's CI key[^]*It found FLOW_FRAMEWORK_CLOUD_KEY=oci_…7Qw2/);
     assert.match(refused.stderr, /^Next: npx @flow-engineer\/flow setup --rotate cloud$/m);
