@@ -2,6 +2,53 @@
 
 Every release's changes, and a **Migration notes** section for each ([docs/releasing.md](docs/releasing.md)).
 
+## 0.25.0 (15 Dec 2026)
+
+### Fixed
+
+- **Business runs no longer fail with "two channels have the same name".** A business run (a scenario with `now:`, a
+  `wait:` or `tools.real`) passes `buildAgent` copies of all of the agent's channels, and the café starter added its
+  own `terminal` beside the copy. The starter now lets a channel it is given take the place of its own of that name.
+  The error names the channel and says so.
+- **Business runs on Telegram and iMessage.** A run on `telegram` or `imessage` for an agent that gets them only from
+  Flow Messaging (`npm start`) gets Flow Messaging's channel, as `flow chat --channel` does. Before, it failed with
+  "no channel named telegram".
+- **The pass rate no longer reads as a pass when runs errored.** When some runs errored, stopped for credit or were not
+  played, the "Pass rate" line says how many and that the session did not pass (it exits 2, as before).
+- **Agents stop asking customers their time zone.** With `createAgent({ timeZone })` set (the starters set it), the
+  agent is told times a person mentions are the business's unless they say they are elsewhere. Before, every turn told
+  it to ask where they are. Without `timeZone` it still asks. A reminder at the person's local time still asks.
+- **`setup` and `status` say `link` before `npm start`**, as the quickstart and the dashboard's prompts do. `setup`
+  says one `link --channel <telegram|whatsapp|imessage>` instead of one line per channel.
+- **`flow chat` uses the channel `flow link` last linked** (the `c=` of `.env`'s `FLOW_FRAMEWORK_TRY_URL`) when
+  `--channel` is not given. Before, it was always the agent's first channel (WhatsApp in the starter).
+- **`flow status` names the real workspace.** It prints the workspace flow.engineer names for the project, by name and
+  id, else the one `--workspace` kept, else "not known here". Before, it printed "personal" whenever `--workspace`
+  had not been used, also for a project in another workspace.
+- **A new project goes in your own workspace.** flow.engineer now puts a project `setup` or `link` makes (with no
+  `--workspace`) in your personal workspace, else the oldest one you own, else your only one. If you own none and
+  are in several teams' workspaces, it asks you to pass `--workspace`. Before, it took your oldest membership, which
+  could be another team's. (A server change, live for every CLI version.)
+
+### New
+
+- **`context.now()` in a tool**: the agent's clock. It is `Date.now()`, except in a business run, where it is the
+  run's clock, so a tool with `tools.real` sees the scenario's `now:`. The starters' tools use it.
+
+### Migration notes
+
+- Use `context.now()` instead of `Date.now()` in tools that depend on the time, so business runs test them on the
+  scenario's clock.
+- Code that builds a `ToolContext` by hand (a unit test calling `tool.run`) adds `now: Date.now`: it is a required field.
+- An agent made from the café starter before 0.25.0: in `buildAgent`, add `terminal.channel` to the list filtered by
+  `connected` (as the `whatsapp`, `sms` and `web` channels are), and drop the `terminal.channel` added after
+  `...connected`. Otherwise its business runs fail with "two channels have the same name (terminal)".
+- Scripts reading `setup --json`'s `next`: `link` comes before `npm start`, and several channels are one
+  `link --channel <a|b|c>` entry. `status --json`'s `workspace` is the workspace's `acc_` id, or null when not known
+  (it was "personal").
+- A model prompt that relied on the agent asking for a time zone: set the person's with `agent.setTimeZone`, or leave
+  `timeZone` out.
+
 ## 0.24.0 (15 Dec 2026)
 
 ### Fixed

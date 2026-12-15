@@ -1198,9 +1198,14 @@ async function setupEnv(options: SetupOptions, json: boolean, out: Out, say: Say
   const previous = rotated.has("flow_key") && flowKey?.minted
     ? flowKey.previous_expires_at ? `The old ${FLOW_KEY} works until ${flowKey.previous_expires_at}.` : rotateNow ? `The old ${FLOW_KEY} stopped working now.` : undefined
     : undefined;
-  // A first run's order: a model key if there is none, the playground (npm start), then the phone.
-  // chat and test --no-customer-data are the coding agent's own checks, not the owner's way to test.
-  const next = [...(model.next ? [model.next] : []), "npm start", ...(answer.next?.length ? answer.next : [NEXT.link])];
+  // A first run's order: a model key if there is none, link for the channel the person picks, then
+  // npm start (the order the prompts and the quickstart give). The server's one link per channel is
+  // said once, with the channels to pick from. chat and test --no-customer-data are the coding
+  // agent's own checks, not the owner's way to test.
+  const linkSteps = answer.next?.length ? answer.next : [NEXT.link];
+  const linkChannels = linkSteps.map((s) => /--channel (\w+)$/.exec(s)?.[1]).filter((c): c is string => Boolean(c));
+  const link = linkSteps.length > 1 && linkChannels.length === linkSteps.length ? [`${NEXT.link} --channel <${linkChannels.join("|")}>`] : linkSteps;
+  const next = [...(model.next ? [model.next] : []), ...link, "npm start"];
   const plans = plansNext(trial);
   if (json) {
     out({
@@ -1409,29 +1414,34 @@ async function status(json: boolean, out: Out, say: Say): Promise<void> {
       trial,
     }];
   }));
-  // The playground (npm start) before the phone, as setup's next. Once this folder has deployed, the
+  // The link, then the playground (npm start), as setup's next. Once this folder has deployed, the
   // hosted agent answers the phone, so status points at it instead of npm start and deploy.
   const deployed = deployedFrom(process.cwd());
   // Keys Flow refused, made again in one setup: FLOW_KEY's (the model) and the Messaging key (npm start's 4401).
   const rotate = [...(model.next === ROTATE_KEY ? ["key"] : []), ...(messagingTaken === false ? ["messaging"] : [])];
   const next = [
     ...(rotate.length ? [`${RUN} setup --rotate ${rotate.join(",")}`] : model.next ? [model.next] : []),
-    ...(model.report.set && !model.next && !deployed.length ? ["npm start"] : []),
+    // link before npm start, as setup's next and the quickstart say.
     ...(!joinCode || !value(SETUP_ENV.messaging_key) ? [NEXT.link] : CHANNELS.filter((c) => channels[c]!.open && !channels[c]!.sender).map((c) => `${NEXT.link} --channel ${c}`)),
+    ...(model.report.set && !model.next && !deployed.length ? ["npm start"] : []),
   ];
-  const workspace = value(WORKSPACE_ENV) || "personal";
   const plans = plansNext(Object.fromEntries(CHANNELS.map((c) => [c, channels[c]!.trial])));
   // The project .env names, with its name and workspace when flow.engineer said them just now.
   const projectId = value(PROJECT_ENV);
   const named = projectOf(fields);
   const project = projectId ? { id: projectId, name: named?.id === projectId ? named.name ?? null : null, workspace: named?.id === projectId ? named.workspace ?? null : null } : null;
+  // The workspace flow.engineer just named for the project, else the one --workspace kept, else not known
+  // (before 0.25.0 "personal" was printed, also when the project was in another workspace).
+  const said = project?.workspace ?? (typeof fields.workspace_id === "string" && fields.workspace_id ? { id: fields.workspace_id, name: typeof fields.workspace_name === "string" ? fields.workspace_name : "" } : null);
+  const workspace = said?.id || value(WORKSPACE_ENV) || null;
+  const workspaceLine = said?.id && said.name ? `${said.name} (${said.id})` : workspace;
   const environments = envLines(process.cwd());
   if (json) out({ model_key: model.report, flow_key: { set: Boolean(value(FLOW_KEY)) }, workspace, signed_in: account ? { email: account.email, account: account.account } : false, join_code: joinCode, messaging_key: Boolean(value(SETUP_ENV.messaging_key)), messaging_key_taken: messagingTaken, channels, deployed, next, plans: plans ?? null, project, environments });
   if (model.report.env && model.report.env !== FLOW_KEY) say(value(FLOW_KEY) ? `${FLOW_KEY} is set.` : `${FLOW_KEY}: not set yet (${RUN} setup writes it).`);
   say(model.line);
   if (messagingTaken === false) say(`${SETUP_ENV.messaging_key} is not a key Flow Messaging knows (revoked, or from another server): npm start cannot reach Telegram, WhatsApp or iMessage with it.`);
   say(project ? `Project: ${projectLine({ id: project.id, name: project.name ?? "", workspace: project.workspace ?? { id: "", name: "" } })}` : `Project: none in .env yet (${RUN} setup or ${RUN} projects use <id> writes ${PROJECT_ENV})`);
-  say(`Workspace: ${workspace}`);
+  say(`Workspace: ${workspaceLine ?? `not known here (${RUN} setup names it)`}`);
   say(account ? `Signed in as ${account.email}.` : current ? "Not signed in here (or flow.engineer could not be reached)." : "Not signed in.");
   for (const c of CHANNELS) {
     const { sender, open, trial } = channels[c]!;

@@ -678,7 +678,7 @@ const tokens = (n: number) => n.toLocaleString("en-US");
 const notReplayed = values["no-retry"] && failedRuns ? " Failed runs were not played again (--no-retry), so none is told apart as flaky or failing: a failure here may be noise." : "";
 say(`\n${passed} of ${played.length} runs passed.${flakyLine}${failedLine}${creditLine}${infraLine}${notReplayed} ${modelCalls} Agent: ${agentModels}; person, tools and judge: ${summary.testModel}.`);
 const rate = passRate(mergedRuns(summary.runs), values["fail-on-flaky"]);
-if (rate.tenths !== null) say(rateSummary(rate));
+if (rate.tenths !== null) say(rateSummary(rate, mergedRuns(summary.runs).length));
 if (credit.length) say(`Credit: ${creditReason(credit[0]!)}`);
 // Each channel counted as the pass rate is: flaky runs as passed (as failed with --fail-on-flaky), credit and infrastructure runs apart.
 for (const channel of [...new Set(played.map((r) => r.channel))]) {
@@ -725,12 +725,16 @@ function percent(tenths: number): number {
 }
 
 /** "Pass rate 99.2% · Good: 141 of 142 counted runs passed. Passes at 98% or more (--min-pass)." */
-function rateSummary(rate: ReturnType<typeof passRate>): string {
+function rateSummary(rate: ReturnType<typeof passRate>, runs: number): string {
   const words = { excellent: "Excellent", good: "Good", fair: "Fair", needs_work: "Needs work", poor: "Poor" };
   const flaky = rate.flaky ? ` (${rate.flaky} flaky counted as ${values["fail-on-flaky"] ? "failed: --fail-on-flaky" : "passed"})` : "";
   const under = rate.passed * 1000 < minPass * rate.counted;
   const rule = under ? `Under ${percent(minPass)}% (--min-pass): the session failed.` : `Passes at ${percent(minPass)}% or more (--min-pass).`;
-  return `Pass rate ${percent(rate.tenths!)}% · ${words[rate.level!]}: ${rate.passed} of ${rate.counted} counted runs passed${flaky}. ${rule}`;
+  // Runs that errored, stopped for credit or never played are not in the rate: a 100% over a few counted runs
+  // must not read as a pass when most did not run (exit 2 says so too).
+  const apart = runs - rate.counted;
+  const left = apart && !under ? ` But ${apart} of ${runs} runs were not counted (errored, stopped for credit or not played), so the session did not pass.` : "";
+  return `Pass rate ${percent(rate.tenths!)}% · ${words[rate.level!]}: ${rate.passed} of ${rate.counted} counted runs passed${flaky}. ${rule}${left}`;
 }
 
 /** "late-order (sms): 2/3 passed, flaky", with the runs that were not counted. */

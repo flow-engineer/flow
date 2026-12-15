@@ -24,7 +24,7 @@ async function upstream(tools: Tool[]) {
   return { url: `http://127.0.0.1:${port}/mcp`, swap: (next: Tool[]) => void (handle = mcpServer({ name: "shop", version: "1", tools: next, feedback: false })) };
 }
 
-const context = (): ToolContext => ({ conversationId: "c", person: "phone:+15550100", key: null, channel: "whatsapp", callId: "1", idempotencyKey: "k1", signal: new AbortController().signal, records: unavailableRecords("a test") });
+const context = (): ToolContext => ({ conversationId: "c", person: "phone:+15550100", key: null, channel: "whatsapp", callId: "1", idempotencyKey: "k1", now: Date.now, signal: new AbortController().signal, records: unavailableRecords("a test") });
 
 async function update<T>(run: () => Promise<T>): Promise<T> {
   process.env[UPDATE_ENV] = "1";

@@ -49,3 +49,10 @@ test("Pip runs on a business run's clock: buildAgent passes options.testing on t
   assert.ok(told.length > 0, "the model was asked");
   assert.match(told[0]!, /2031/);
 });
+
+test("Pip builds for a business run: given copies of all its own channels (terminal too), each takes the place of its own", () => {
+  const session = buildAgent({ model });
+  const copies = session.channels().map(({ name }) => ({ ...session.channel(name)! }));
+  const run = buildAgent({ model, channels: copies, testing: { now: () => Date.parse("2031-03-03T15:00:00Z"), scheduleCheckMs: 0 } });
+  assert.deepEqual(run.channels().map((c) => c.name).sort(), ["sms", "terminal", "web", "whatsapp"]);
+});

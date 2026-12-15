@@ -1,4 +1,4 @@
-// covers: testing/src/business.ts testing/src/client.ts testing/src/protocol.ts testing/src/suite.ts src/agent.ts src/conversation.ts src/business-events/engine.ts
+// covers: testing/src/business.ts testing/src/client.ts testing/src/protocol.ts testing/src/suite.ts src/agent.ts src/conversation.ts src/business-events/engine.ts flow-messaging/src/index.ts
 // A business run on the developer's side: the run's own agent is built with the cloud's clock and
 // copies of its channels (the agent's own wrapper around a send still runs), the person is reachable
 // before they write, a signed event reaches the agent's route and a wrongly signed one is refused,
@@ -300,4 +300,25 @@ test("a tool run for real is the agent's own, as in production: buildAgent knows
   }
   assert.deepEqual(moduleNotes, [], "never into the module's");
   assert.equal(built.filter((b) => b.events.state.watches.length).length, 2, "the session's own agent watched nothing");
+});
+
+test("a business run on telegram, which the agent has only through Flow Messaging (npm start): the run gets Flow Messaging's telegram, and a real tool reads the run's clock with context.now()", async () => {
+  const conversationId = "telegram:p1";
+  const scripted = scriptedModel();
+  const seen: number[] = [];
+  const clock = tool({ name: "what_time", description: "The time.", input: z.object({}), run: (_input, context) => void seen.push(context.now()) });
+  const TELEGRAM = { ...WHATSAPP, platform: "telegram" as const };
+  const { answers, outbound, receipts } = await (async () => {
+    const played = play([
+      { type: "open", conversationId, channelName: "telegram", channel: TELEGRAM, address: "12345", now: START, realTools: ["what_time"] },
+      { type: "message", conversationId, messageId: "m1", incoming: { text: "are you open?" }, channel: TELEGRAM, channelName: "telegram" },
+    ], (options) => buildAgent(options, [], scripted.model), { tools: [clock] });
+    (await scripted.nextCall(0)).answer(respond(call("send_telegram", { text: "Yes, until 6." }), call("what_time", {})));
+    (await scripted.nextCall(1)).answer(respond());
+    return played;
+  })();
+  assert.deepEqual(answers.map((a) => [a.step, a.error ?? null]), [[0, null]]);
+  assert.deepEqual(receipts, [{ conversationId, messageId: "m1", status: "taken" }]);
+  assert.deepEqual(outbound.flatMap((o) => (o.outbound.type === "message" ? [o.outbound.text] : [])), ["Yes, until 6."]);
+  assert.deepEqual(seen, [START], "the tool saw the run's clock, not the real one");
 });

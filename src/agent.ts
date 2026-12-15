@@ -222,8 +222,10 @@ export interface AgentOptions {
   quietHours?: QuietHours | false;
   /**
    * The business's time zone (IANA): the time the agent is told when the person's zone is not known,
-   * and the time a business-started schedule is shown in. Never taken as the person's own: set
-   * theirs with setTimeZone, or the agent asks them.
+   * and the time a business-started schedule is shown in. Times a person mentions ("pick up at 9")
+   * are taken as the business's unless they say they are elsewhere; without it the agent asks where
+   * they are. Never stored as the person's own: set theirs with setTimeZone, and a schedule at their
+   * local time still asks them.
    */
   timeZone?: string;
   /**
@@ -482,7 +484,11 @@ export class Agent {
     options = withHost(options);
     this.options = options;
     this.channelsByName = new Map((options.channels ?? []).map((c) => [c.name, c]));
-    if (this.channelsByName.size !== (options.channels ?? []).length) throw new Error("flow: two channels have the same name");
+    if (this.channelsByName.size !== (options.channels ?? []).length) {
+      const twice = (options.channels ?? []).map((c) => c.name).find((name, i, all) => all.indexOf(name) !== i);
+      // Most often buildAgent adds its own channel beside one of that name it was given (a business run's copies).
+      throw new Error(`flow: two channels have the same name (${twice}); a channel buildAgent is given in options.channels takes the place of its own of that name`);
+    }
     // A person's key is "key:<resolve's value>", "phone:<number>" or "<channel>:<address>": a channel
     // named key or phone would make a channel identity read as one of the other two.
     for (const name of ["key", "phone"]) if (this.channelsByName.has(name)) throw new Error(`flow: "${name}" is reserved; give the channel another name`);

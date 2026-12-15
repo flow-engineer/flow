@@ -120,8 +120,8 @@ expect:
   its dates from its tools or its context; otherwise leave it out and placeholders follow the real
   date. To test what the agent does at a time of day or week (opening hours, closed on Mondays), make
   it a business run: start the opening with `- wait: 1m`, then the person's `- say:`. The agent (and
-  tools in `tools.real`) then runs on the test's clock from `now`, as long as `buildAgent` passes
-  `options.testing` on to `createAgent` (the starter does).
+  tools in `tools.real` that read `context.now()`) then runs on the test's clock from `now`, as long
+  as `buildAgent` passes `options.testing` on to `createAgent` (the starter does).
 
 ```yaml
 timezone: America/New_York
@@ -161,7 +161,11 @@ or time passing. Such a run (a business run) gets an agent of its own, built by 
 the run's clock and the agent's own channels (pass `options.channels` and `options.testing` on to
 `createAgent`, `testing` spread as it is: `now`, `scheduleCheckMs: 0`, the run's own `database`),
 so the agent runs on
-the test's clock: quiet hours, held sends, `expiresAt` and caps over days follow it.
+the test's clock: quiet hours, held sends, `expiresAt` and caps over days follow it, and so does a
+tool that reads the time with `context.now()` (never `Date.now()`). The channels it is given are
+copies of all of the agent's own, so a channel given takes the place of the agent's own of that
+name (the starter filters by name; adding its own beside it fails with "two channels have the same
+name"). A run on telegram or imessage gets Flow Messaging's channel when the agent has none.
 
 ```yaml
 timezone: Asia/Kolkata

@@ -426,6 +426,8 @@ test("a run the cloud names an error for is errored, whatever it ended as: ERROR
   assert.match(result.stderr, /^ERROR {2}bee #1 \(sms\) trn_2: 1 turn, ended: goal_met; error: judge_failed \(the cloud could not play or judge this run, not the agent's fault\);/m);
   assert.doesNotMatch(result.stderr, /FAIL {2}bee|not judged/);
   assert.match(result.stderr, /^1 of 2 runs passed\. 1 hit an infrastructure error \(the cloud could not play or judge it; not counted as failed\)\. /m);
+  // 100% of the counted runs never reads as a pass when some were not counted.
+  assert.match(result.stderr, /^Pass rate 100% · Excellent: 1 of 1 counted runs passed\. .* But 1 of 2 runs were not counted \(errored, stopped for credit or not played\), so the session did not pass\.$/m);
   const report = JSON.parse(result.stdout);
   assert.deepEqual([report.outcome, report.exitCode, report.counts], ["errored", 2, { runs: 2, passed: 1, failed: 0, flaky: 0, errored: 1, notPlayed: 0, credit: 0, infra: 1 }]);
   assert.deepEqual(report.runs.map((r: { runId: string; verdict: string; error: string | null; ended: string }) => `${r.runId} ${r.verdict} ${r.error} ${r.ended}`), ["trn_2 errored judge_failed goal_met", "trn_1 passed null goal_met"]);

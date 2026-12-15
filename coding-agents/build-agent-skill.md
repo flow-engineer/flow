@@ -114,8 +114,9 @@ export const app = customUI("app", {
 
 createAgent({ ..., channels: [wa, sms(twilioLike), app], database: sqlite("data/flow.db"),
   resolve: ({ channel, address }) => members.idFor(channel, address), timeZone: "America/New_York" });
-// A person's time zone is never guessed from timeZone (the business's): set it when you know it,
-// agent.setTimeZone({ to, timeZone }) or peopleHandler over HTTP; else the agent asks them.
+// The agent knows the time in timeZone (the business's) and takes times a person mentions as the business's;
+// it never stores it as theirs: set theirs when you know it, agent.setTimeZone({ to, timeZone }) or
+// peopleHandler over HTTP; a reminder at their local time asks them. Without timeZone it asks where they are.
 await agent.resume();                     // a durable database: always before the first message
 await agent.message({ channel: "whatsapp", from: "+15550100100", message: "hi" });
 ```
@@ -382,7 +383,8 @@ two, with these options, and build what they pick:
    say that 8am–9pm the recipient's time is, as far as we know, the legal window, and check theirs.
 2. **Where people's time zones come from**, since quiet hours apply only where it is known:
    "our database" (sync it with `agent.setTimeZone` or `peopleHandler`), or "we don't know" (the
-   agent asks people when it needs it; until then nothing is held for quiet hours).
+   agent asks people only when it needs theirs, such as a reminder at their local time; times they
+   mention are taken as the business's; until then nothing is held for quiet hours).
 
 ## The playground
 
